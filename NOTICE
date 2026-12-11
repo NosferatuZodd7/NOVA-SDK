@@ -1,0 +1,8 @@
+NOVA-SDK
+Copyright 2026 NosferatuZodd7 and NOVA-SDK contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product bundles nlohmann/json 3.11.3 (third_party/nlohmann/json.hpp),
+Copyright (c) 2013-2023 Niels Lohmann, licensed under the MIT License
+(third_party/nlohmann/LICENSE.MIT). See THIRD_PARTY_NOTICES.md.

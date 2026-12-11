@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Known-answer tests: SHA-256 (FIPS 180-2 examples), SHA-1 (RFC 3174),
 // HMAC-SHA256 (RFC 4231), base64 (RFC 4648), plus NOVA proof vectors
 // (PROTOCOL.md Appendix A).

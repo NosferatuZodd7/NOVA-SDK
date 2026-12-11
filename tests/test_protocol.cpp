@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Envelope codec round trips, strict validation, limits, enums and tables.
 #include "nova/protocol/envelope.hpp"
 #include "nova/protocol/methods.hpp"

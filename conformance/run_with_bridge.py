@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 """Starts a Bridge process, runs nova-conformance against it, stops it.
 
     run_with_bridge.py --conformance PATH [--host 127.0.0.1] [-- conformance args] -- BRIDGE COMMAND...

@@ -3,8 +3,8 @@
 # NOVA-SDK
 
 Client SDK for the **NOVA Bridge protocol** ([docs/PROTOCOL.md](docs/PROTOCOL.md)):
-the WebSocket/JSON API that NOVA-HEN (the Bridge server) exposes on a console
-and that apps such as OrbisLink and OrbisLinkTV use.
+the WebSocket/JSON API that the NOVA Runtime (repository NOVA-HEN, the Bridge
+server) exposes on a console and that apps such as OrbisLink and OrbisLinkTV use.
 
 What is in this repository:
 
@@ -138,8 +138,10 @@ revoke and capability-rejection checks run instead of being skipped).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). MIT was chosen as the default so that both console
-payloads and AGPL applications can link the SDK; this is **pending maintainer
-confirmation**. Third-party code: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The maintainer chose
+Apache-2.0 (it was MIT up to 0.1.0) for its explicit patent grant. Apache-2.0
+code can be used by GPL-3.0 and AGPL-3.0 programs (not by GPL-2.0-only ones).
+Third-party code keeps its own license: nlohmann/json is MIT, see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 Versioning policy: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Changes:
 [CHANGELOG.md](CHANGELOG.md).

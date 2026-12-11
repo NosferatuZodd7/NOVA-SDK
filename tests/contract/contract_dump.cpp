@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Runs a client <-> mock Bridge scenario and records every message on the wire
 // (both directions) as JSON lines: {"schema": "<name>", "message": {...}}.
 // validate.py then checks each line against protocol/schemas/<name>.schema.json.

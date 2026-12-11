@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // C-callable helper that runs a mock Bridge on loopback for the C ABI test.
 #include <cstring>
 #include <memory>

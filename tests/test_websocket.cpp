@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // RFC 6455 codec: handshake, masking, fragmentation, control frames, limits.
 #include "nova/protocol/crypto.hpp"
 #include "nova/protocol/websocket.hpp"

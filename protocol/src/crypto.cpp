@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Straightforward implementations of FIPS 180-4 SHA-1/SHA-256 and RFC 2104 HMAC.
 #include "nova/protocol/crypto.hpp"
 

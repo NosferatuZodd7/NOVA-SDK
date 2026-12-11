@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Typed results of the domain APIs. Result shapes are documented in docs/API.md.
 #pragma once
 

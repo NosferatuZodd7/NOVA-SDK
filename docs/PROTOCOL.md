@@ -1,7 +1,8 @@
 # NOVA Bridge protocol — version 1.0
 
 Status: **draft contract, v1.0**. This file is the single source of truth for the
-wire format shared by NOVA-SDK (clients) and NOVA-HEN (the Bridge server).
+wire format shared by NOVA-SDK (clients) and the NOVA Runtime (repository
+NOVA-HEN, the Bridge server).
 OrbisLink and OrbisLinkTV link here instead of copying it.
 
 JSON Schemas (draft 2020-12) live in `protocol/schemas/`: `request`,

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* C ABI test: compiled as C11 against nova/nova_c.h only. */
 #define _POSIX_C_SOURCE 200809L /* nanosleep */
 #include <stdio.h>

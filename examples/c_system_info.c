@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* Prints system.getInfo using the C ABI.
  *
  *   c_system_info <host> [port] [device_id device_secret]

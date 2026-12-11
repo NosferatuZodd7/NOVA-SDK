@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Error codes, scopes, timestamps, capability/job conversions and the method table.
 #include <algorithm>
 #include <array>

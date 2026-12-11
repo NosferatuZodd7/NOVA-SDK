@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Socket-free RFC 6455 codec: frame encoding/decoding (with fragmentation,
 // masking and control frames) and the HTTP/1.1 upgrade handshake. Usable by
 // clients and servers; feed it bytes, get messages and bytes back.

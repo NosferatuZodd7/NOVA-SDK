@@ -82,7 +82,7 @@ if(NOVA_INSTALL)
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/nova-sdkConfig.cmake
                 ${CMAKE_CURRENT_BINARY_DIR}/nova-sdkConfigVersion.cmake
           DESTINATION ${NOVA_CMAKE_DIR})
-  install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/nova-sdk)
+  install(FILES LICENSE NOTICE THIRD_PARTY_NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/nova-sdk)
   install(DIRECTORY protocol/schemas protocol/testvectors DESTINATION ${CMAKE_INSTALL_DATADIR}/nova-sdk)
   if(NOVA_BUILD_MOCK_BRIDGE)
     install(DIRECTORY fixtures DESTINATION ${CMAKE_INSTALL_DATADIR}/nova-sdk)

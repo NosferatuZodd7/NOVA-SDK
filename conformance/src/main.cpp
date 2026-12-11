@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // nova-conformance ws://host:port/nova/v1 [options]
 #include <cstdio>
 #include <fstream>

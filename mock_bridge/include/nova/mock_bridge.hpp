@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Mock NOVA Bridge: the server side of docs/PROTOCOL.md backed by JSON
 // fixtures. For SDK tests and for app developers without a console. It is not
 // the real Bridge and has no access to any console.

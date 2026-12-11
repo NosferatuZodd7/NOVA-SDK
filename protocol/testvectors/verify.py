@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 """Checks crypto-v1.json with Python's standard library only (an implementation
 independent of NOVA-SDK) and, when PROTOCOL.md is given, that its Appendix A
 agrees with the file.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Transport abstraction: one bidirectional stream of text messages.
 #pragma once
 

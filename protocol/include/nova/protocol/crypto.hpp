@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Small, dependency-free crypto and encoding primitives used by the NOVA
 // protocol: SHA-1 (WebSocket handshake only), SHA-256, HMAC-SHA256, hex and
 // base64. Plain C++17, no OS calls except the default random source.

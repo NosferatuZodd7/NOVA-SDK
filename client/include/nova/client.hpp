@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // nova::Client - C++ client for the NOVA Bridge protocol (docs/PROTOCOL.md).
 //
 // Threading: all public methods are thread-safe. Futures are fulfilled and

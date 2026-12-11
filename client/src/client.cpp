@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Client core: connection lifecycle, request/response matching, signing,
 // deadlines, events and reconnect.
 #include <algorithm>

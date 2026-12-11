@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Capability manifest entries (§5) and jobs (§7).
 #pragma once
 

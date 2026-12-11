@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Pairing/login proofs, session key derivation and per-message MAC (§4.2, §4.3).
 #pragma once
 

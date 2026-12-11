@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: Apache-2.0
 """Validates recorded wire messages (JSON lines) against protocol/schemas.
 
 Usage: validate.py <schemas-dir> <messages.jsonl>

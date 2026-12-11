@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // nova-mock-bridge: run the mock Bridge over WebSocket for app development.
 #include <atomic>
 #include <chrono>

@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 The contract text changed (PROTOCOL.md), hence the version bump.
 
+### Changed
+- License: NOVA-SDK is now **Apache-2.0** (it was MIT), the maintainer's
+  decision for the explicit patent grant, made while the contributors are few.
+  New `NOTICE` file; every SDK source's SPDX identifier changed. Bundled
+  nlohmann/json keeps its own MIT license.
+
 ### Changed (breaking for the draft protocol)
 - MAC canonical form: `mac` is now the last member of the request and the
   receiver takes it from the end of the text, so a `"mac"` nested in params no

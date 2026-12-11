@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Method table from PROTOCOL.md §6, shared by clients and servers.
 #pragma once
 

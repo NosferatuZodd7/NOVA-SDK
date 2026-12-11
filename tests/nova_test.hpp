@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Minimal self-contained test harness: TEST_CASE / CHECK / REQUIRE.
 // Usage: `test_binary [substring-filter]`. Exit code = number of failed cases (capped).
 #pragma once

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Client <-> mock Bridge. Runs over the in-process transport, or over real
 // loopback TCP/WebSocket when NOVA_TEST_TRANSPORT=tcp.
 #include <atomic>

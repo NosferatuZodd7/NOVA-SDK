@@ -12,6 +12,6 @@
 
 SHA-1, SHA-256, HMAC-SHA256, base64, the WebSocket codec and the test harness
 are written for this project from the public specifications (FIPS 180-4,
-RFC 2104, RFC 4648, RFC 6455) and are covered by the SDK's MIT license.
+RFC 2104, RFC 4648, RFC 6455) and are covered by the SDK's Apache-2.0 license.
 Test vectors come from FIPS 180-2 examples, RFC 3174, RFC 4231, RFC 4648 and
 RFC 6455.

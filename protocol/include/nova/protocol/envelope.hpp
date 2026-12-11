@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Message envelopes (PROTOCOL.md §2) with strict decoding.
 #pragma once
 

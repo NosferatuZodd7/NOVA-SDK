@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // nova-conformance: black-box checks of a Bridge against docs/PROTOCOL.md.
 #pragma once
 

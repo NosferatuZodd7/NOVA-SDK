@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Internal: JSON -> typed result parsers. They throw on missing/mistyped
 // required fields; callers turn that into PROTOCOL_ERROR. Unknown fields are ignored.
 #pragma once

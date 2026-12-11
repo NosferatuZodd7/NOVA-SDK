@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Connects to a Bridge (or nova-mock-bridge), pairs if no credentials are
 // given, logs in and prints the negotiated capability manifest.
 //
