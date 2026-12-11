@@ -66,7 +66,7 @@ before any distribution.
   explained, A6 credits show versions and links, A7 chiaki-ng v1.10.1, A8
   creator wordmark, rest-mode button in the stream bar. Still open: A9 (PS5
   `savedata_prospero` logs); hardware checks of rest mode and v1.10.1.
-- NOVA: pairing UI in OrbisLink, TLS/ECDH pairing (protocol v1.1), console
+- NOVA: pairing UI in OrbisLink, TLS/ECDH pairing (a later protocol version), console
   builds of NOVA-HEN (toolchain), hardware validation on PS4 and PS5.
 - OrbisLinkTV: hardware validation of streaming and controllers on the
   reference TV, optional NOVA metadata.

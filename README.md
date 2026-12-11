@@ -53,7 +53,7 @@ target_link_libraries(my_tool PRIVATE nova::c)           # C ABI
 
 ## Quick start
 
-Run the mock Bridge (prints the pairing code like the console would):
+Run the mock Bridge (prints the pairing code, as a provider does on its local output channel):
 
 ```sh
 ./build/mock_bridge/nova-mock-bridge --pairing-code 123456
@@ -108,7 +108,7 @@ size, pipelining, rate-limit and failed-authentication checks (the last ones
 block pairing and logins from your address for a minute, so they run last).
 
 ```sh
-# The Bridge shows a pairing code after auth.pair.begin; give it one of three ways:
+# After auth.pair.begin the provider prints a pairing code locally; give it one of three ways:
 nova-conformance ws://192.0.2.10:7710/nova/v1 --code-stdin      # type it when asked
 nova-conformance ws://192.0.2.10:7710/nova/v1 --code-file code.txt
 nova-conformance ws://127.0.0.1:7710/nova/v1 --code 123456 --limits --json
@@ -117,13 +117,12 @@ nova-conformance ws://127.0.0.1:7710/nova/v1 --code 123456 --limits --json
 Output is one `PASS|FAIL|SKIP <check>[: reason]` line per check (or a JSON
 report with `--json`); the exit code is 1 if any check fails, 2 on a usage
 error. The tool pairs a new device named `nova-conformance` on the Bridge.
-With `--revoke-self` it also asks for `ADMIN_OPERATIONS` at pairing (the
-console has to approve it) and revokes that device at the end; if the scope is
-not granted, the check is skipped and you revoke the device on the console.
-`conformance/run_with_bridge.py` starts a local Bridge executable, passes it
-the code it prints and runs the tool; ctest uses it against the mock Bridge
-(`nova-mock-bridge --approve-privileged --with-unavailable-sample`, so the
-revoke and capability-rejection checks run instead of being skipped).
+With `--revoke-self` it revokes that device at the end (a device may revoke
+itself without `ADMIN_OPERATIONS`); otherwise revoke it from an app or the
+console. `conformance/run_with_bridge.py` starts a local Bridge executable,
+passes it the code it prints and runs the tool; ctest uses it against the mock
+Bridge (`nova-mock-bridge --approve-privileged --with-unavailable-sample`, so
+the capability-rejection checks run instead of being skipped).
 
 ## Security notes and limitations
 
@@ -131,14 +130,15 @@ revoke and capability-rejection checks run instead of being skipped).
   integrity-protected and replay-protected (`seq` + `mac`), but **not
   encrypted**. Anyone on the LAN can read the traffic, and a passive observer
   of the pairing exchange can learn the device secret. Pair only on a trusted
-  network. TLS or an ECDH pairing is planned for protocol v1.1.
+  network. TLS or an authenticated key exchange for pairing is planned for a
+  later protocol version.
 - Responses and events from the Bridge are not MACed in v1.
 - The device secret is returned by `pair_complete`; store it in the platform's
   secure storage. The SDK never logs secrets, proofs or MACs.
 - The TCP transport is POSIX only; Windows (winsock) is a TODO. The in-process
   transport works everywhere.
 - The mock Bridge is a development tool; it prints pairing codes to stdout on
-  purpose (it plays the console screen) and keeps devices in memory only.
+  purpose (stdout is its local output channel) and keeps devices in memory only.
 
 ## License
 

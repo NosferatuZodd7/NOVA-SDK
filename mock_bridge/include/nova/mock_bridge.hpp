@@ -39,7 +39,7 @@ struct MockBridgeConfig {
     bool rate_limits = true;  // 20 req/s (burst 40) per connection, 5 failed auth attempts/min per address
     // Diagnostic log lines (never contain secrets, proofs or macs).
     std::function<void(const std::string&)> log;
-    // "Console notification": receives the pairing code and the client name.
+    // The provider's local output channel (PROTOCOL.md 4.2): receives the pairing code and the client name.
     std::function<void(const std::string& code, const std::string& client_name)> on_pairing_code;
 };
 

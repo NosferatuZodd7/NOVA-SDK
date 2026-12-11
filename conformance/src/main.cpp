@@ -26,13 +26,13 @@ void usage() {
         "  --limits            also run slow/disruptive limit checks (frame size, pipelining,\n"
         "                      rate limit, failed pairing proofs and logins; the last two block\n"
         "                      pairing and logins from this address for ~1 minute)\n"
-        "  --revoke-self       request ADMIN_OPERATIONS when pairing (the console must approve it) and\n"
-        "                      revoke the test device at the end; skipped if the scope is denied\n"
+        "  --revoke-self       revoke the test device at the end (a device may revoke itself without\n"
+        "                      ADMIN_OPERATIONS, PROTOCOL.md 4.2)\n"
         "  --json              print a JSON report instead of one line per check\n"
         "  --timeout-ms N      per-request timeout (default 5000)\n"
         "  --job-timeout-ms N  time for a job to finish (default 30000)\n"
         "Exit status: 0 all checks passed or skipped, 1 a check failed, 2 usage error.\n"
-        "The run pairs one desktop device; it stays paired (revoke it from the console).");
+        "The run pairs one desktop device; without --revoke-self it stays paired.");
 }
 
 std::optional<std::string> last_code(const std::string& text) {
@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
     o.get_pairing_code = [&]() -> std::optional<std::string> {
         if (!code.empty()) return code;
         if (code_stdin) {
-            std::fprintf(stderr, "Enter the pairing code shown on the console: ");
+            std::fprintf(stderr, "Enter the pairing code: ");
             std::string line;
             if (!std::getline(std::cin, line)) return std::nullopt;
             return last_code(line);

@@ -495,8 +495,12 @@ struct MockBridge::Impl {
                 throw Fail(ErrorCode::InvalidRequest, "missing param: events");
             }
             if (m == "events.subscribe") {
+                auto next = c.patterns;
                 for (auto& p : pats)
-                    if (std::find(c.patterns.begin(), c.patterns.end(), p) == c.patterns.end()) c.patterns.push_back(p);
+                    if (std::find(next.begin(), next.end(), p) == next.end()) next.push_back(p);
+                // PROTOCOL.md 8: at most 64 patterns per connection; a subscribe over it changes nothing.
+                if (next.size() > 64) throw Fail(ErrorCode::InvalidRequest, "at most 64 patterns per connection");
+                c.patterns = std::move(next);
             } else if (it == req.params.end()) {
                 c.patterns.clear();
             } else {
@@ -546,14 +550,13 @@ struct MockBridge::Impl {
         ScopeSet requested = proto::default_scopes(*kind);
         if (auto it = req.params.find("requested_scopes"); it != req.params.end()) {
             if (!it->is_array()) throw Fail(ErrorCode::InvalidRequest, "requested_scopes must be an array");
-            std::vector<std::string> names;
+            // PROTOCOL.md 4.1: unknown names (from a newer minor) are ignored; only unknown names = no scope.
+            ScopeSet known;
             for (const auto& s : *it) {
                 if (!s.is_string()) throw Fail(ErrorCode::InvalidRequest, "requested_scopes must be strings");
-                names.push_back(s.get<std::string>());
+                if (auto sc = proto::scope_from_string(s.get<std::string>())) known.add(*sc);
             }
-            auto parsed = ScopeSet::from_strings(names);
-            if (!parsed) throw Fail(ErrorCode::InvalidRequest, "unknown scope in requested_scopes");
-            if (!names.empty()) requested = *parsed;
+            if (!it->empty()) requested = known;
         }
         if (pairing && Clock::now() < pairing->expires) throw Fail(ErrorCode::Conflict, "another pairing is pending");
         ScopeSet approvable = proto::default_scopes(*kind);
@@ -627,7 +630,8 @@ struct MockBridge::Impl {
         c.session_expiry = Clock::now() + cfg.session_ttl;
         c.session_id = "s-" + std::to_string(next_session++);
         c.started_at = proto::now_timestamp();
-        broadcast("device.connected", {{"device_id", dev_id}});
+        broadcast("device.connected",
+                  {{"device_id", dev_id}, {"client_name", it->second.name}, {"client_kind", it->second.kind}});
         broadcast("session.started", {{"session_id", c.session_id}, {"device_id", dev_id}});
         log("login ok: " + dev_id);
         return {{"session_expires_in_ms", cfg.session_ttl.count()},
@@ -653,9 +657,12 @@ struct MockBridge::Impl {
         if (it == conns.end()) return;
         Conn& c = it->second;
         if (c.expired) return close_conn(cid);  // PROTOCOL.md 4.3: the message after SESSION_EXPIRED closes
-        if (!rate_ok(c)) {
+        // PROTOCOL.md 3.1: the limits come first; the excess request is refused, not executed.
+        if (c.in_flight >= 64 || !rate_ok(c)) {
             auto d = proto::decode_request(text);
-            respond(c, proto::Response::failure(d.id, ErrorInfo::make(ErrorCode::RateLimited, "rate limit exceeded",
+            const bool burst = c.in_flight < 64;
+            respond(c, proto::Response::failure(d.id, ErrorInfo::make(ErrorCode::RateLimited,
+                                                                       burst ? "rate limit exceeded" : "more than 64 requests in flight",
                                                                        {{"retry_after_ms", 100}})));
             return;
         }
@@ -692,16 +699,17 @@ struct MockBridge::Impl {
             if (!cap || !(*cap)["supported"].get<bool>())
                 return fail(ErrorCode::CapabilityUnsupported, "capability " + std::string(mi->capability) + " not supported");
         }
-        if (c.authed && mi->scope && !c.scopes.has(*mi->scope))
+        // PROTOCOL.md 4.2: a device may revoke itself without ADMIN_OPERATIONS.
+        auto target = req.params.find("device_id");
+        const bool self_revoke = req.method == "auth.devices.revoke" && target != req.params.end() &&
+                                 target->is_string() && *target == c.device_id;
+        if (c.authed && mi->scope && !c.scopes.has(*mi->scope) && !self_revoke)
             return fail(ErrorCode::PermissionDenied, "requires scope " + std::string(proto::to_string(*mi->scope)));
         if (cap && !(*cap)["available"].get<bool>())
             return fail(ErrorCode::CapabilityUnavailable, "capability " + std::string(mi->capability) + " unavailable");
 
         auto delay = delays.find(req.method);
         if (delay != delays.end() && delay->second.count() > 0) {
-            if (c.in_flight >= 64)  // PROTOCOL.md §1: the excess request is refused, not executed
-                return respond(c, proto::Response::failure(req.id, ErrorInfo::make(ErrorCode::RateLimited,
-                    "more than 64 requests in flight", {{"retry_after_ms", delay->second.count()}})));
             ++c.in_flight;
             if (req.deadline_ms && std::chrono::milliseconds(*req.deadline_ms) <= delay->second) {
                 std::string id = req.id;

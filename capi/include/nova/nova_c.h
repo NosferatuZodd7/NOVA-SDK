@@ -129,7 +129,7 @@ NOVA_C_API nova_status_t nova_client_get_capabilities(nova_client_t* client, cha
 /* Pairing on an anonymous connection. `out_pairing_id` must be freed. */
 NOVA_C_API nova_status_t nova_client_pair_begin(nova_client_t* client, const char* client_name,
                                                 nova_client_kind_t kind, char** out_pairing_id);
-/* `code`: 6 digits shown on the console. On success `*out_credentials_json` =
+/* `code`: the 6 digits from the provider's local output channel. On success `*out_credentials_json` =
  * {"device_id","device_secret","granted_scopes"}: store it securely. */
 NOVA_C_API nova_status_t nova_client_pair_complete(nova_client_t* client, const char* pairing_id, const char* code,
                                                    char** out_credentials_json);

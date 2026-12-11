@@ -9,6 +9,7 @@
 #include "nova/client.hpp"
 #include "nova/mock_bridge.hpp"
 #include "nova/nova_provider.hpp"
+#include "parse.hpp"
 #include "nova/protocol.hpp"
 #include "nova_test.hpp"
 
@@ -218,6 +219,91 @@ TEST_CASE(permission_denied_for_tv) {
     CHECK(!err.error().retryable);
     // Reads still work.
     CHECK(await(c.telemetry().get_metrics()));
+}
+
+TEST_CASE(self_revoke_needs_no_admin) {
+    Env env;
+    auto creds = env.tv();  // default TV scopes: no ADMIN_OPERATIONS
+    Client c;
+    REQUIRE(c.connect(env.options(creds)));
+    CHECK(await(c.devices().revoke(env.desktop().device_id)).code() == ErrorCode::PermissionDenied);
+    auto r = await(c.call("auth.devices.revoke", {{"device_id", creds.device_id}}));
+    REQUIRE(r);
+    CHECK(*r == json({{"revoked", creds.device_id}}));
+    CHECK(wait_until([&] { return c.state() == ConnectionState::Disconnected; }));
+    Client again;
+    CHECK(again.connect(env.options(creds)).code() == ErrorCode::Unauthenticated);
+}
+
+TEST_CASE(forward_compatible_scopes) {
+    Env env;
+    Client c;
+    REQUIRE(c.connect(env.options()));
+    // PROTOCOL.md 4.1: a scope name from a newer minor is ignored, not an error.
+    PairingTicket ticket{"", proto::generate_nonce(), 0};
+    auto begin = await(c.call("auth.pair.begin", {{"client_name", "future app"}, {"client_kind", "tv"},
+                                                  {"requested_scopes", {"READ_SYSTEM", "FUTURE_SCOPE"}},
+                                                  {"client_nonce", ticket.client_nonce}}));
+    REQUIRE(begin);
+    ticket.pairing_id = begin->at("pairing_id").get<std::string>();
+    auto paired = await(c.pair_complete(ticket, "246810"));
+    REQUIRE(paired);
+    CHECK(paired->granted_scopes == ScopeSet{Scope::ReadSystem});
+
+    // PROTOCOL.md 9: a capability that needs an unknown scope is skipped; unknown granted names are ignored.
+    json manifest = json::array(
+        {{{"id", "system.info"}, {"supported", true}, {"available", true}, {"permission_required", "READ_SYSTEM"},
+          {"granted", true}, {"provider", "mock"}, {"platforms", json::array()}, {"limitations", json::array()},
+          {"version", "1.0"}},
+         {{"id", "future.thing"}, {"supported", true}, {"available", true}, {"permission_required", "FUTURE_SCOPE"},
+          {"granted", false}, {"provider", "mock"}, {"platforms", json::array()}, {"limitations", json::array()},
+          {"version", "1.1"}}});
+    auto caps = detail::parse_capabilities(manifest);
+    REQUIRE(caps.size() == 1u);
+    CHECK_EQ(caps[0].id, "system.info");
+    manifest[1]["supported"] = "yes";  // still malformed: rejected
+    bool threw = false;
+    try {
+        detail::parse_capabilities(manifest);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw);
+    CHECK(detail::parse_scopes(json{"READ_SYSTEM", "FUTURE_SCOPE"}) == ScopeSet{Scope::ReadSystem});
+}
+
+TEST_CASE(client_fails_closed_without_randomness) {
+    Env env;
+    auto creds = env.desktop();
+    Client c;
+    REQUIRE(c.connect(env.options()));  // anonymous: the mock needed randomness for its hello
+    proto::set_random_source([](void*, std::size_t) { return false; });
+    auto ticket = await(c.pair_begin("no rng", ClientKind::Tv));
+    auto login = await(c.login(creds));
+    proto::set_random_source(nullptr);
+    CHECK(ticket.code() == ErrorCode::Internal);
+    CHECK(login.code() == ErrorCode::Internal);
+    CHECK(!env.bridge.pending_pairing_code().has_value());  // nothing reached the Bridge
+    CHECK(await(c.login(creds)));                             // works again with a working source
+}
+
+TEST_CASE(subscription_limit) {
+    Env env;
+    Client c;
+    REQUIRE(c.connect(env.options(env.desktop())));
+    auto patterns = [](int from, int n) {
+        json a = json::array();
+        for (int i = from; i < from + n; ++i) a.push_back("x.p" + std::to_string(i));
+        return a;
+    };
+    REQUIRE(await(c.call("events.subscribe", {{"events", patterns(0, 32)}})));
+    REQUIRE(await(c.call("events.subscribe", {{"events", patterns(32, 8)}})));
+    // PROTOCOL.md 8: at most 64 patterns per connection; a subscribe that would exceed it changes nothing.
+    CHECK(await(c.call("events.subscribe", {{"events", patterns(40, 30)}})).code() == ErrorCode::InvalidRequest);
+    auto now = await(c.call("events.unsubscribe", {{"events", {"not.subscribed"}}}));
+    REQUIRE(now);
+    CHECK_EQ(now->at("subscribed").size(), 40u);
+    CHECK(await(c.call("events.subscribe", {{"events", patterns(40, 24)}})));
 }
 
 TEST_CASE(capability_unsupported_and_unavailable) {

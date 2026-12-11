@@ -58,15 +58,15 @@ pairing, login and the reduced `system.getInfo` work.
 
 ```cpp
 auto ticket = client.pair_begin("Living room TV", nova::ClientKind::Tv).get();
-// the console shows a 6-digit code
+// the provider shows a 6-digit code on its local output channel (PROTOCOL.md 4.2)
 auto paired = client.pair_complete(*ticket, code_from_user).get();
 // store paired->credentials in secure storage
 auto login = client.login(paired->credentials).get();
 ```
 
 `pair_begin` requests the kind's default scopes unless a `ScopeSet` is passed.
-`MANAGE_PLUGINS` and `ADMIN_OPERATIONS` are only granted if approved on the
-console; check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
+`MANAGE_PLUGINS` and `ADMIN_OPERATIONS` are only granted if approved through
+the provider (some never grant them); check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
 connection that ran `pair_begin`: if the client reconnects in between, the
 pairing answers `NOT_FOUND` and has to be started again.
 
@@ -83,7 +83,7 @@ pairing answers `NOT_FOUND` and has to be started again.
 | `diagnostics()` | `get_health`, `get_logs(PageRequest, level)`, `get_report()` → `Job` |
 | `notifications()` | `list`, `acknowledge(id)` |
 | `jobs()` | `get(id)`, `list`, `cancel(id)` |
-| `devices()` | `list`, `revoke(id)` (needs `ADMIN_OPERATIONS`) |
+| `devices()` | `list`, `revoke(id)` (need `ADMIN_OPERATIONS`; revoking the session's own device does not) |
 
 Typed calls fail fast with `CAPABILITY_UNSUPPORTED` when the manifest
 negotiated at login says the method's capability is not supported. The

@@ -271,7 +271,8 @@ public:
                                    "mac.valid_request", "seq.gap_accepted", "mac.nested_in_params", "mac.missing",
                                    "mac.tampered", "mac.not_last",
                                    "seq.replay", "seq.non_increasing", "capabilities.manifest", "scope.denied",
-                                   "jobs.lifecycle", "events.subscribe", "events.subscribe_result"})
+                                   "jobs.lifecycle", "events.subscribe", "events.subscribe_result",
+                                   "events.subscription_limit"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
         provider_checks(creds);
@@ -525,13 +526,20 @@ private:
         if (fatal_) return std::nullopt;
         auto s = open();
         if (!s) return std::nullopt;
+        // Revoking itself needs no ADMIN_OPERATIONS (PROTOCOL.md 4.2), so --revoke-self asks for nothing extra.
         auto requested = proto::default_scopes(proto::ClientKind::Desktop);
-        // auth.devices.revoke needs ADMIN_OPERATIONS, which only the console can approve (PROTOCOL.md 4.1).
-        if (o_.revoke_self) requested = requested.unite(proto::ScopeSet{proto::Scope::AdminOperations});
         std::string cn = proto::generate_nonce();
-        auto r = call(*s, "auth.pair.begin",
-                      {{"client_name", "nova-conformance"}, {"client_kind", "desktop"},
-                       {"requested_scopes", requested.to_strings()}, {"client_nonce", cn}});
+        auto begin = [&](json scopes) {
+            return call(*s, "auth.pair.begin", {{"client_name", "nova-conformance"}, {"client_kind", "desktop"},
+                                                {"requested_scopes", std::move(scopes)}, {"client_nonce", cn}});
+        };
+        // A scope name from a newer minor is ignored, not an error (PROTOCOL.md 4.1).
+        json with_unknown = requested.to_strings();
+        with_unknown.push_back("CONFORMANCE_FUTURE_SCOPE");
+        auto r = begin(with_unknown);
+        expect("pairing.unknown_scope_ignored", !r.is_error(proto::ErrorCode::InvalidRequest),
+               "an unknown name in requested_scopes was rejected: " + r.describe());
+        if (r.is_error(proto::ErrorCode::InvalidRequest)) r = begin(requested.to_strings());
         std::string pairing_id;
         if (r.ok() && r.resp.result.is_object() && r.resp.result.value("pairing_id", "") != "" &&
             r.resp.result.contains("expires_in_ms") && r.resp.result["expires_in_ms"].is_number_integer() &&
@@ -815,6 +823,7 @@ private:
         if (!usable("events")) {
             add("events.subscribe", Status::Skip, "capability events not usable");
             add("events.subscribe_result", Status::Skip, "capability events not usable");
+            add("events.subscription_limit", Status::Skip, "capability events not usable");
         } else {
             auto r = call(s, "events.subscribe", {{"events", {"job.*"}}});
             expect("events.subscribe", r.ok(), r.describe());
@@ -842,6 +851,23 @@ private:
                        ", subscribe update.completed -> " + shown(r2) + ", unsubscribe update.completed -> " + shown(r3));
             r = call(s, "events.subscribe", {{"events", {"not a pattern"}}});
             expect_error("events.invalid_pattern", r, proto::ErrorCode::InvalidRequest);
+            // PROTOCOL.md 8: at most 64 patterns per connection; a subscribe that would exceed it changes nothing.
+            // The patterns match no event, so nothing extra is delivered.
+            auto many = [](int from, int n) {
+                json list = json::array();
+                for (int i = from; i < from + n; ++i) list.push_back("conformance.p" + std::to_string(i));
+                return list;
+            };
+            call(s, "events.subscribe", {{"events", many(0, 32)}});
+            call(s, "events.subscribe", {{"events", many(32, 8)}});  // with job.*: 41 patterns
+            auto over = call(s, "events.subscribe", {{"events", many(40, 30)}});
+            call(s, "events.unsubscribe", {{"events", many(0, 32)}});
+            auto after = set_of(call(s, "events.unsubscribe", {{"events", many(32, 8)}}));
+            expect("events.subscription_limit",
+                   over.is_error(proto::ErrorCode::InvalidRequest) && after && after->size() == 1 && after->count("job.*"),
+                   "41 patterns + 30 new: expected INVALID_REQUEST and no pattern added, got " + over.describe() +
+                       ", then " + (after ? std::to_string(after->size()) : std::string("no")) +
+                       " patterns left after removing the 40 (expected only job.*)");
         }
         if (!usable("diagnostics") || !usable("jobs") || !usable("events")) {
             add("jobs.lifecycle", Status::Skip, "capabilities diagnostics/jobs/events not all usable");
@@ -1041,12 +1067,18 @@ private:
         if (!o_.revoke_self)
             return add(id, Status::Skip, "device " + c.device_id + " is left paired; use --revoke-self or revoke it on the console");
         if (!s || s->conn.closed()) return add(id, Status::Skip, "no logged-in session left to revoke " + c.device_id);
-        if (!c.granted.has(proto::Scope::AdminOperations))
-            return add(id, Status::Skip, "ADMIN_OPERATIONS not granted at pairing; revoke " + c.device_id + " on the console");
+        auto cap = find_cap("auth.devices");
+        if (!cap || !cap->supported || !cap->available)
+            return add(id, Status::Skip, "capability auth.devices not supported+available; revoke " + c.device_id + " on the console");
+        // PROTOCOL.md 4.2: another device needs ADMIN_OPERATIONS, the session's own device does not.
+        if (!c.granted.has(proto::Scope::AdminOperations)) {
+            auto other = call(*s, "auth.devices.revoke", {{"device_id", "conformance-nonexistent"}});
+            expect_error("auth.revoke_other_denied", other, proto::ErrorCode::PermissionDenied);
+        }
         auto r = call(*s, "auth.devices.revoke", {{"device_id", c.device_id}});
-        if (r.is_error(proto::ErrorCode::PermissionDenied) || r.is_error(proto::ErrorCode::CapabilityUnsupported) ||
-            r.is_error(proto::ErrorCode::CapabilityUnavailable))
-            return add(id, Status::Skip, r.describe() + "; revoke " + c.device_id + " on the console");
+        if (r.is_error(proto::ErrorCode::PermissionDenied))
+            return add(id, Status::Fail, "revoking its own device needs no ADMIN_OPERATIONS (PROTOCOL.md 4.2); got " +
+                                             r.describe() + "; revoke " + c.device_id + " on the console");
         // PROTOCOL.md 4.2: the response {revoked: device_id} comes first, then the connection closes.
         if (r.kind == Reply::Closed)
             return add(id, Status::Fail, r.describe() + " before the response (PROTOCOL.md 4.2: response first)");

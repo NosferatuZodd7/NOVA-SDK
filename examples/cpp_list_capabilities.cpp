@@ -5,7 +5,8 @@
 //   cpp_list_capabilities <host> [port] [device_id device_secret]
 //
 // Without credentials the program starts pairing, asks for the 6-digit code
-// shown on the console and prints the new credentials. Store them securely.
+// (the provider shows it on its local output channel, PROTOCOL.md 4.2) and
+// prints the new credentials. Store them securely.
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -35,7 +36,7 @@ int main(int argc, char** argv) {
             std::cerr << "pairing failed: " << ticket.error().message << "\n";
             return 1;
         }
-        std::cout << "Enter the 6-digit code shown on the console: " << std::flush;
+        std::cout << "Enter the 6-digit pairing code: " << std::flush;
         std::string code;
         std::getline(std::cin, code);
         auto paired = client.pair_complete(*ticket, code).get();

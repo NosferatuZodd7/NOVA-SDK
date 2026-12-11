@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
     }
     if (port < 0 || port > 65535) { std::fprintf(stderr, "invalid port\n"); return 2; }
     if (!quiet) cfg.log = [](const std::string& line) { std::fprintf(stderr, "[mock-bridge] %s\n", line.c_str()); };
-    // The mock plays the console: it shows the pairing code on stdout.
+    // The mock's local output channel (PROTOCOL.md 4.2) is stdout.
     cfg.on_pairing_code = [](const std::string& code, const std::string& client) {
         std::printf("PAIRING CODE for \"%s\": %s\n", client.c_str(), code.c_str());
         std::fflush(stdout);

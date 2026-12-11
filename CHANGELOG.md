@@ -14,6 +14,41 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   New `NOTICE` file; every SDK source's SPDX identifier changed. Bundled
   nlohmann/json keeps its own MIT license.
 
+### Changed (contract, v1 freeze candidate)
+- §4.2: a session may revoke its **own** device with `auth.devices.revoke`
+  without `ADMIN_OPERATIONS` (another device still needs it), so "unpair"
+  works on providers that never grant that scope. Same method and result.
+- §4.2: the pairing code appears on the provider's **local output channel**
+  (for the NOVA Runtime v1, the payload's own output such as the loader's
+  terminal), not necessarily on the TV screen; clients must not promise an
+  on-screen code.
+- §3.1 (new): the order in which a server checks a request.
+  `CAPABILITY_UNSUPPORTED` comes before `PERMISSION_DENIED`; the limits
+  (`RATE_LIMITED`) come before decoding.
+- §2: envelope rules made explicit: `id` characters, absent `params` = `{}`,
+  `deadline_ms` range, pre-login `seq`/`mac` ignored, unknown members
+  ignored, repeated member names (last wins). §1: binary frames close with
+  1003, invalid UTF-8 with 1007. §4.3: a second `auth.login` on a connection
+  is `CONFLICT`.
+- §4.1 and §9: forward compatibility. Unknown scope names in
+  `requested_scopes` are ignored (were `INVALID_REQUEST` in the mock);
+  clients ignore unknown names in `granted_scopes` and skip a capability whose
+  `permission_required` they do not know; unknown error codes follow
+  `retryable`. The schemas describe what a 1.0 sender emits.
+- §8: event payloads defined; at most 64 subscription patterns per
+  connection, and a subscribe over that changes nothing.
+- §4.4: limitation L2 (responses and events carry no MAC). §4.5 (new):
+  security requirements: randomness fails closed, `127.0.0.1` by default,
+  minimal scopes, secret handling.
+- Client: when the secure random source fails, `connect()` with credentials,
+  `login()` and `pair_begin()` fail with `INTERNAL` and send nothing (they
+  threw before). `pair_complete()` ignores unknown granted scope names; login
+  skips capabilities that need an unknown scope.
+- Mock Bridge follows all of the above. `nova-conformance --revoke-self` no
+  longer asks for `ADMIN_OPERATIONS`; new checks
+  `pairing.unknown_scope_ignored`, `auth.revoke_other_denied`,
+  `events.subscription_limit`.
+
 ### Changed (breaking for the draft protocol)
 - MAC canonical form: `mac` is now the last member of the request and the
   receiver takes it from the end of the text, so a `"mac"` nested in params no

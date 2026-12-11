@@ -60,6 +60,16 @@ Result<proto::ServerMessage> receive_until(ITransport& t, Clock::time_point dead
     }
 }
 
+// PROTOCOL.md 4.5: without secure randomness there is no nonce, and nothing is sent (fail closed).
+std::optional<std::string> fresh_nonce() {
+    try {
+        return proto::generate_nonce();
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+const char* const kNoRandom = "secure random source failed; nothing was sent";
+
 Result<Established> establish(const ConnectionOptions& opts, const std::optional<DeviceCredentials>& creds) {
     Established e;
     e.transport = opts.transport_factory ? std::shared_ptr<ITransport>(opts.transport_factory())
@@ -87,7 +97,9 @@ Result<Established> establish(const ConnectionOptions& opts, const std::optional
         return fail(make_error(ErrorCode::ProtocolError, "hello.server_nonce must be 32 hex chars"));
 
     if (!creds) return e;
-    std::string client_nonce = proto::generate_nonce();
+    auto nonce = fresh_nonce();
+    if (!nonce) return fail(make_error(ErrorCode::Internal, kNoRandom));
+    const std::string& client_nonce = *nonce;
     auto proof = proto::login_proof(creds->device_secret, e.hello.server_nonce, client_nonce);
     if (!proof) return fail(make_error(ErrorCode::InvalidRequest, "device_secret must be 64 hex chars"));
     proto::Request req;
@@ -530,7 +542,12 @@ Future<json> Client::call(const std::string& method, json params, CallOptions op
 Future<PairingTicket> Client::pair_begin(const std::string& client_name, ClientKind kind, ScopeSet requested) {
     auto p = std::make_shared<std::promise<Result<PairingTicket>>>();
     auto f = p->get_future();
-    std::string nonce = proto::generate_nonce();
+    auto fresh = fresh_nonce();
+    if (!fresh) {
+        p->set_value(make_error(ErrorCode::Internal, kNoRandom));
+        return f;
+    }
+    std::string nonce = *fresh;
     if (requested.empty()) requested = proto::default_scopes(kind);
     json params = {{"client_name", client_name},
                    {"client_kind", std::string(proto::to_string(kind))},
@@ -562,9 +579,8 @@ Future<PairingResult> Client::pair_complete(const PairingTicket& ticket, const s
             PairingResult res;
             res.credentials.device_id = r->at("device_id").get<std::string>();
             res.credentials.device_secret = r->at("device_secret").get<std::string>();
-            auto scopes = ScopeSet::from_strings(r->at("granted_scopes").get<std::vector<std::string>>());
-            if (!proto::is_lower_hex(res.credentials.device_secret, 64) || !scopes) throw std::runtime_error("bad");
-            res.granted_scopes = *scopes;
+            res.granted_scopes = detail::parse_scopes(r->at("granted_scopes"));  // unknown names ignored (PROTOCOL.md 9)
+            if (!proto::is_lower_hex(res.credentials.device_secret, 64)) throw std::runtime_error("bad");
             p->set_value(std::move(res));
         } catch (const std::exception&) {
             p->set_value(make_error(ErrorCode::ProtocolError, "malformed auth.pair.complete result"));
@@ -581,7 +597,12 @@ Future<LoginInfo> Client::login(const DeviceCredentials& credentials) {
         p->set_value(make_error(ErrorCode::TransportError, "not connected"));
         return f;
     }
-    std::string client_nonce = proto::generate_nonce();
+    auto fresh = fresh_nonce();
+    if (!fresh) {
+        p->set_value(make_error(ErrorCode::Internal, kNoRandom));
+        return f;
+    }
+    const std::string client_nonce = *fresh;
     auto proof = proto::login_proof(credentials.device_secret, h->server_nonce, client_nonce);
     auto key = proto::derive_session_key(credentials.device_secret, h->server_nonce, client_nonce);
     if (!proof || !key) {

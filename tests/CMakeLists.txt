@@ -23,6 +23,7 @@ endif()
 if(TARGET nova_mock_bridge)
   nova_add_test(test_integration nova::mock_bridge)
   target_compile_definitions(test_integration PRIVATE NOVA_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/fixtures")
+  target_include_directories(test_integration PRIVATE ${PROJECT_SOURCE_DIR}/client/src)  # parse.hpp
   add_test(NAME integration.inprocess COMMAND test_integration)
   add_test(NAME integration.tcp COMMAND test_integration)
   set_tests_properties(integration.inprocess PROPERTIES ENVIRONMENT NOVA_TEST_TRANSPORT=inprocess TIMEOUT 120)
