@@ -1,0 +1,9 @@
+build/
+build-*/
+/out/
+.venv/
+__pycache__/
+*.pyc
+.cache/
+compile_commands.json
+/protocol/READY

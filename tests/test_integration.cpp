@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: MIT
+// Client <-> mock Bridge. Runs over the in-process transport, or over real
+// loopback TCP/WebSocket when NOVA_TEST_TRANSPORT=tcp.
+#include <atomic>
+#include <cstdlib>
+#include <mutex>
+#include <thread>
+
+#include "nova/client.hpp"
+#include "nova/mock_bridge.hpp"
+#include "nova/protocol.hpp"
+#include "nova_test.hpp"
+
+using namespace nova;
+using namespace std::chrono_literals;
+namespace proto = nova::protocol;
+using nlohmann::json;
+
+namespace {
+
+bool use_tcp() {
+    const char* t = std::getenv("NOVA_TEST_TRANSPORT");
+    return t && std::string(t) == "tcp";
+}
+
+template <typename T>
+Result<T> await(Future<T> f, std::chrono::milliseconds timeout = 5s) {
+    if (f.wait_for(timeout) != std::future_status::ready) return make_error(ErrorCode::Internal, "test: future timed out");
+    return f.get();
+}
+
+template <typename Pred>
+bool wait_until(Pred p, std::chrono::milliseconds timeout = 5s) {
+    auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end) {
+        if (p()) return true;
+        std::this_thread::sleep_for(5ms);
+    }
+    return p();
+}
+
+struct Env {
+    mock::MockBridge bridge;
+    std::uint16_t port = 0;
+
+    explicit Env(mock::MockBridgeConfig cfg = config()) : bridge(std::move(cfg)) {
+        if (use_tcp()) {
+            auto p = bridge.listen("127.0.0.1", 0);
+            if (!p) throw std::runtime_error("listen failed: " + p.error().message);
+            port = *p;
+        }
+    }
+    static mock::MockBridgeConfig config() {
+        mock::MockBridgeConfig c;
+        c.fixtures_dir = NOVA_FIXTURES_DIR;
+        c.pairing_code = "246810";
+        c.job_step_interval = 20ms;
+        c.job_steps = 3;
+        return c;
+    }
+    ConnectionOptions options(std::optional<DeviceCredentials> creds = std::nullopt) {
+        ConnectionOptions o;
+        o.credentials = std::move(creds);
+        o.connect_timeout = 2s;
+        o.request_timeout = 2s;
+        o.reconnect.initial_delay = 20ms;
+        o.reconnect.max_delay = 100ms;
+        if (use_tcp()) {
+            o.endpoint.port = port;
+        } else {
+            o.transport_factory = bridge.transport_factory();
+        }
+        return o;
+    }
+    std::unique_ptr<ITransport> raw_transport() {
+        auto t = use_tcp() ? make_websocket_transport() : bridge.make_transport();
+        Endpoint ep;
+        ep.port = port;
+        if (!t->connect(ep, 2s)) return nullptr;
+        return t;
+    }
+    DeviceCredentials desktop(bool privileged = false) {
+        auto s = proto::default_scopes(ClientKind::Desktop);
+        if (privileged) s = s.unite(proto::privileged_scopes());
+        return bridge.add_device("test-desktop", ClientKind::Desktop, s);
+    }
+    DeviceCredentials tv() { return bridge.add_device("test-tv", ClientKind::Tv, proto::default_scopes(ClientKind::Tv)); }
+};
+
+// Collects events in a thread-safe way.
+struct Recorder {
+    std::mutex mu;
+    std::vector<EventMessage> events;
+    EventHandler handler() {
+        return [this](const EventMessage& e) {
+            std::lock_guard<std::mutex> lock(mu);
+            events.push_back(e);
+        };
+    }
+    std::size_t count(const std::string& name) {
+        std::lock_guard<std::mutex> lock(mu);
+        std::size_t n = 0;
+        for (const auto& e : events) n += e.name == name;
+        return n;
+    }
+    std::vector<EventMessage> snapshot() {
+        std::lock_guard<std::mutex> lock(mu);
+        return events;
+    }
+};
+
+std::string receive_text(ITransport& t, std::chrono::milliseconds timeout = 2s) {
+    std::string out;
+    auto end = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < end) {
+        auto st = t.receive(out, 50ms);
+        if (st == ITransport::RecvStatus::Message) return out;
+        if (st == ITransport::RecvStatus::Closed) return "<closed>";
+    }
+    return "<timeout>";
+}
+
+}  // namespace
+
+TEST_CASE(pairing_then_login) {
+    Env env;
+    Client c;
+    REQUIRE(c.connect(env.options()));
+    CHECK(c.state() == ConnectionState::Connected);
+    REQUIRE(c.hello().has_value());
+    CHECK(proto::is_lower_hex(c.hello()->server_nonce, 32));
+
+    // Pre-login: reduced getInfo, everything else UNAUTHENTICATED.
+    auto info = await(c.system().get_info());
+    REQUIRE(info);
+    CHECK(!info->firmware.has_value());
+    CHECK(!info->provider.has_value());
+    CHECK(await(c.system().get_status()).code() == ErrorCode::Unauthenticated);
+
+    auto ticket = await(c.pair_begin("test tv app", ClientKind::Tv));
+    REQUIRE(ticket);
+    CHECK(env.bridge.pending_pairing_code() == std::optional<std::string>("246810"));
+    // A second pairing while one is pending is refused.
+    CHECK(await(c.pair_begin("other", ClientKind::Tv)).code() == ErrorCode::Conflict);
+    auto wrong = await(c.pair_complete(*ticket, "000000"));
+    CHECK(wrong.code() == ErrorCode::Unauthenticated);
+    auto paired = await(c.pair_complete(*ticket, "246810"));
+    REQUIRE(paired);
+    CHECK(paired->granted_scopes == proto::default_scopes(ClientKind::Tv));
+    CHECK(proto::is_lower_hex(paired->credentials.device_secret, 64));
+
+    auto login = await(c.login(paired->credentials));
+    REQUIRE(login);
+    CHECK(c.state() == ConnectionState::Authenticated);
+    CHECK(!login->capabilities.empty());
+    auto cap = c.capability("telemetry.metrics");
+    REQUIRE(cap.has_value());
+    CHECK(cap->usable());
+    auto plugins_manage = c.capability("plugins.manage");
+    REQUIRE(plugins_manage.has_value());
+    CHECK(!plugins_manage->granted);
+    // Second login on the same connection is a conflict.
+    CHECK(await(c.login(paired->credentials)).code() == ErrorCode::Conflict);
+
+    auto full = await(c.system().get_info());
+    REQUIRE(full);
+    CHECK(full->firmware.has_value());
+    CHECK(full->provider.has_value());
+
+    // The stored credentials log in directly on a new connection.
+    Client c2;
+    REQUIRE(c2.connect(env.options(paired->credentials)));
+    CHECK(c2.state() == ConnectionState::Authenticated);
+    CHECK(await(c2.system().get_status()));
+}
+
+TEST_CASE(pairing_three_failures_cancel) {
+    Env env;
+    Client c;
+    REQUIRE(c.connect(env.options()));
+    auto ticket = await(c.pair_begin("x", ClientKind::Desktop, ScopeSet{Scope::ReadSystem, Scope::AdminOperations}));
+    REQUIRE(ticket);
+    for (int i = 0; i < 3; ++i) CHECK(await(c.pair_complete(*ticket, "111111")).code() == ErrorCode::Unauthenticated);
+    CHECK(await(c.pair_complete(*ticket, "246810")).code() == ErrorCode::NotFound);
+    // Privileged scopes are not granted without console approval.
+    auto t2 = await(c.pair_begin("x", ClientKind::Desktop, ScopeSet{Scope::ReadSystem, Scope::AdminOperations}));
+    REQUIRE(t2);
+    auto p = await(c.pair_complete(*t2, "246810"));
+    REQUIRE(p);
+    CHECK(p->granted_scopes == ScopeSet{Scope::ReadSystem});
+}
+
+TEST_CASE(bad_credentials) {
+    Env env;
+    auto creds = env.tv();
+    creds.device_secret[0] = creds.device_secret[0] == 'a' ? 'b' : 'a';
+    Client c;
+    auto r = c.connect(env.options(creds));
+    CHECK(r.code() == ErrorCode::Unauthenticated);
+    CHECK(c.state() == ConnectionState::Disconnected);
+    creds.device_secret = "short";
+    CHECK(c.connect(env.options(creds)).code() == ErrorCode::InvalidRequest);
+    auto unknown = DeviceCredentials{"dev-unknown", std::string(64, 'a')};
+    CHECK(c.connect(env.options(unknown)).code() == ErrorCode::Unauthenticated);
+}
+
+TEST_CASE(permission_denied_for_tv) {
+    Env env;
+    Client c;
+    REQUIRE(c.connect(env.options(env.tv())));
+    CHECK(await(c.jobs().cancel("job-1")).code() == ErrorCode::PermissionDenied);
+    CHECK(await(c.plugins().set_enabled("sample.overlay", false)).code() == ErrorCode::PermissionDenied);
+    CHECK(await(c.devices().list()).code() == ErrorCode::PermissionDenied);
+    CHECK(await(c.profiles().apply("quiet")).code() == ErrorCode::PermissionDenied);
+    auto err = await(c.call("auth.devices.revoke", {{"device_id", "x"}}));
+    CHECK(err.code() == ErrorCode::PermissionDenied);
+    CHECK(!err.error().retryable);
+    // Reads still work.
+    CHECK(await(c.telemetry().get_metrics()));
+}
+
+TEST_CASE(capability_unsupported_and_unavailable) {
+    Env env;
+    Capability cap;
+    cap.id = "telemetry.metrics";
+    cap.supported = false;
+    cap.permission_required = Scope::ReadTelemetry;
+    cap.provider = "mock";
+    env.bridge.set_capability(cap);
+    Client c;
+    REQUIRE(c.connect(env.options(env.desktop())));
+    // Typed API: rejected locally from the negotiated manifest.
+    CHECK(await(c.telemetry().get_metrics()).code() == ErrorCode::CapabilityUnsupported);
+    // Generic call goes to the Bridge, which answers the same (no fake success).
+    CHECK(await(c.call("telemetry.getMetrics")).code() == ErrorCode::CapabilityUnsupported);
+
+    cap.id = "games.library";
+    cap.supported = true;
+    cap.available = false;
+    cap.permission_required = Scope::ReadLibrary;
+    env.bridge.set_capability(cap);
+    auto r = await(c.games().get_library());
+    CHECK(r.code() == ErrorCode::CapabilityUnavailable);
+    CHECK(!r && r.error().retryable);
+}
+
+TEST_CASE(typed_domain_apis) {
+    Env env;
+    Client c;
+    REQUIRE(c.connect(env.options(env.desktop(true))));
+    auto status = await(c.system().get_status());
+    REQUIRE(status);
+    CHECK(status->connections >= 1u);
+    auto caps = await(c.system().get_capabilities());
+    REQUIRE(caps);
+    CHECK(caps->size() == c.capabilities().size());
+    CHECK(await(c.system().get_health())->status == "ok");
+    auto active = await(c.games().get_active());
+    REQUIRE(active);
+    REQUIRE(active->has_value());
+    CHECK((*active)->title_id == "TEST00001");
+    auto page1 = await(c.games().get_library({std::nullopt, 3}));
+    REQUIRE(page1);
+    CHECK(page1->items.size() == 3u);
+    REQUIRE(page1->next_cursor.has_value());
+    auto page3 = await(c.games().get_library({std::string("6"), 3}));
+    REQUIRE(page3);
+    CHECK(page3->items.size() == 1u);
+    CHECK(!page3->next_cursor.has_value());
+    CHECK(await(c.games().get_library({std::nullopt, 500})).code() == ErrorCode::InvalidRequest);
+    auto sessions = await(c.sessions().list());
+    REQUIRE(sessions);
+    CHECK(sessions->size() == 1u);
+    auto me = await(c.sessions().get_active());
+    REQUIRE(me);
+    CHECK(me->client_kind == "desktop");
+    auto plugins = await(c.plugins().list());
+    REQUIRE(plugins);
+    CHECK(plugins->size() == 3u);
+    CHECK(await(c.plugins().get_info("sample.overlay"))->enabled);
+    CHECK(await(c.plugins().get_info("nope")).code() == ErrorCode::NotFound);
+    CHECK(await(c.plugins().get_health("sample.broken"))->status == "failing");
+    auto metrics = await(c.telemetry().get_metrics());
+    REQUIRE(metrics);
+    bool saw_unavailable = false;
+    for (const auto& m : *metrics) saw_unavailable = saw_unavailable || (m.quality == "unavailable" && !m.value);
+    CHECK(saw_unavailable);
+    CHECK(await(c.profiles().list())->size() == 3u);
+    CHECK(await(c.profiles().apply("quiet")));
+    CHECK(await(c.profiles().get("quiet"))->active);
+    CHECK(await(c.profiles().reset()));
+    CHECK(!await(c.profiles().get("quiet"))->active);
+    CHECK(await(c.profiles().apply("missing")).code() == ErrorCode::NotFound);
+    CHECK(await(c.diagnostics().get_health())->status == "degraded");
+    auto logs = await(c.diagnostics().get_logs({}, std::string("warn")));
+    REQUIRE(logs);
+    CHECK(logs->items.size() == 2u);
+    auto notes = await(c.notifications().list());
+    REQUIRE(notes);
+    CHECK(await(c.notifications().acknowledge(notes->front().id)));
+    CHECK(await(c.notifications().list())->front().acknowledged);
+    auto devices = await(c.devices().list());
+    REQUIRE(devices);
+    CHECK(devices->size() == 1u);
+    CHECK(await(c.call("nosuch.method")).code() == ErrorCode::MethodNotFound);
+    CHECK(await(c.call("Bad Method")).code() == ErrorCode::InvalidRequest);
+}
+
+TEST_CASE(deadlines) {
+    Env env;
+    env.bridge.set_method_delay("system.getStatus", 600ms);
+    Client c;
+    REQUIRE(c.connect(env.options(env.desktop())));
+    CallOptions o;
+    o.timeout = 100ms;
+    auto start = std::chrono::steady_clock::now();
+    auto r = await(c.call("system.getStatus", json::object(), o));
+    auto took = std::chrono::steady_clock::now() - start;
+    CHECK(r.code() == ErrorCode::DeadlineExceeded);
+    CHECK(took < 500ms);
+    // A request with a deadline longer than the delay succeeds.
+    o.timeout = 2s;
+    CHECK(await(c.call("system.getStatus", json::object(), o)));
+    // The connection is still healthy (seq/mac stayed consistent).
+    CHECK(await(c.system().get_info()));
+}
+
+TEST_CASE(events_subscribe_and_unsubscribe) {
+    Env env;
+    Recorder sys, all;  // declared before the client: handlers must outlive it
+    Client c;
+    REQUIRE(c.connect(env.options(env.desktop())));
+    auto s1 = await(c.subscribe({"system.*"}, sys.handler()));
+    REQUIRE(s1);
+    auto s2 = await(c.subscribe({"*"}, all.handler()));
+    REQUIRE(s2);
+    CHECK(await(c.subscribe({"bad pattern"}, all.handler())).code() == ErrorCode::InvalidRequest);
+    env.bridge.emit_event("system.warning", {{"message", "hot"}});
+    env.bridge.emit_event("game.started", {{"title_id", "TEST00002"}});
+    CHECK(wait_until([&] { return all.count("game.started") == 1 && sys.count("system.warning") == 1; }));
+    CHECK(sys.count("game.started") == 0u);
+    auto ev = sys.snapshot().front();
+    CHECK(ev.payload["message"] == "hot");
+    CHECK(!ev.event_id.empty());
+    c.unsubscribe(*s1);
+    c.unsubscribe(*s2);
+    // events.unsubscribe went out; nothing else arrives.
+    CHECK(await(c.system().get_info()));
+    env.bridge.emit_event("system.warning", {{"message", "again"}});
+    std::this_thread::sleep_for(100ms);
+    CHECK(sys.count("system.warning") == 1u);
+}
+
+TEST_CASE(job_lifecycle_and_cancel) {
+    Env env;
+    Recorder rec;
+    Client c;
+    REQUIRE(c.connect(env.options(env.desktop(true))));
+    REQUIRE(await(c.subscribe({"job.*"}, rec.handler())));
+    CallOptions idem;
+    idem.idempotency_key = "report-1";
+    auto job = await(c.diagnostics().get_report(idem));
+    REQUIRE(job);
+    CHECK(job->state == JobState::Queued);
+    auto again = await(c.diagnostics().get_report(idem));
+    REQUIRE(again);
+    CHECK(again->job_id == job->job_id);
+    CHECK(wait_until([&] { return rec.count("job.completed") == 1; }));
+    CHECK(rec.count("job.started") == 1u);
+    CHECK(rec.count("job.progress") >= 1u);
+    auto events = rec.snapshot();
+    CHECK(events.back().correlation_id == std::optional<std::string>(job->job_id));
+    auto done = events.back().job();
+    REQUIRE(done.has_value());
+    CHECK(done->progress == 1.0);
+    auto got = await(c.jobs().get(job->job_id));
+    REQUIRE(got);
+    CHECK(got->state == JobState::Completed);
+    CHECK(got->result.has_value());
+    CHECK(await(c.jobs().cancel(job->job_id)).code() == ErrorCode::Conflict);
+    CHECK(await(c.jobs().get("job-404")).code() == ErrorCode::NotFound);
+
+    // Cancel a running job.
+    auto j2 = await(c.plugins().set_enabled("sample.logger", true));
+    REQUIRE(j2);
+    auto cancelled = await(c.jobs().cancel(j2->job_id));
+    REQUIRE(cancelled);
+    CHECK(cancelled->state == JobState::Cancelled);
+    CHECK(wait_until([&] { return rec.count("job.cancelled") == 1; }));
+    std::this_thread::sleep_for(100ms);
+    CHECK(await(c.jobs().get(j2->job_id))->state == JobState::Cancelled);
+    CHECK(!await(c.plugins().get_info("sample.logger"))->enabled);
+
+    // A job that fails.
+    auto j3 = await(c.plugins().set_enabled("sample.broken", true));
+    REQUIRE(j3);
+    CHECK(wait_until([&] { return rec.count("job.failed") == 1; }));
+    auto failed = await(c.jobs().get(j3->job_id));
+    REQUIRE(failed);
+    CHECK(failed->state == JobState::Failed);
+    REQUIRE(failed->error.has_value());
+    CHECK(failed->error->code == ErrorCode::BackendError);
+    CHECK(await(c.jobs().list())->size() == 3u);
+}
+
+TEST_CASE(reconnect_restores_session_and_subscriptions) {
+    Env env;
+    std::mutex mu;
+    std::vector<ConnectionState> states;
+    Recorder rec;
+    Client c;
+    c.on_state_change([&](ConnectionState s) {
+        std::lock_guard<std::mutex> lock(mu);
+        states.push_back(s);
+    });
+    REQUIRE(c.connect(env.options(env.desktop())));
+    REQUIRE(await(c.subscribe({"system.warning"}, rec.handler())));
+    env.bridge.drop_connections();
+    CHECK(wait_until([&] {
+        std::lock_guard<std::mutex> lock(mu);
+        return std::find(states.begin(), states.end(), ConnectionState::Reconnecting) != states.end();
+    }));
+    CHECK(wait_until([&] { return c.state() == ConnectionState::Authenticated; }));
+    CHECK(await(c.system().get_status()));
+    // Re-subscription happens asynchronously right after reconnect.
+    CHECK(wait_until([&] {
+        env.bridge.emit_event("system.warning", json::object());
+        return rec.count("system.warning") >= 1;
+    }));
+}
+
+TEST_CASE(reconnect_backoff_is_cancellable_and_bounded) {
+    Env env;
+    std::atomic<bool> refuse{false};
+    auto opts = env.options(env.desktop());
+    auto inner = opts.transport_factory;
+    struct Refusing : ITransport {
+        Result<void> connect(const Endpoint&, std::chrono::milliseconds) override {
+            return make_error(ErrorCode::TransportError, "refused");
+        }
+        bool send(const std::string&) override { return false; }
+        RecvStatus receive(std::string&, std::chrono::milliseconds) override { return RecvStatus::Closed; }
+        void close() override {}
+    };
+    opts.transport_factory = [&, inner]() -> std::unique_ptr<ITransport> {
+        if (refuse) return std::make_unique<Refusing>();
+        return inner ? inner() : make_websocket_transport();
+    };
+    opts.reconnect.initial_delay = 50ms;
+    opts.reconnect.max_delay = 2s;
+    {
+        Client c;
+        REQUIRE(c.connect(opts));
+        refuse = true;
+        env.bridge.drop_connections();
+        CHECK(wait_until([&] { return c.state() == ConnectionState::Reconnecting; }));
+        // Pending work is failed, new requests fail fast while reconnecting.
+        CHECK(await(c.system().get_info()).code() == ErrorCode::TransportError);
+        std::this_thread::sleep_for(300ms);  // backoff has grown
+        auto start = std::chrono::steady_clock::now();
+        c.disconnect();
+        CHECK(std::chrono::steady_clock::now() - start < 500ms);
+        CHECK(c.state() == ConnectionState::Disconnected);
+    }
+    refuse = false;
+    opts.reconnect.max_attempts = 2;
+    opts.reconnect.max_delay = 50ms;
+    Client c;
+    REQUIRE(c.connect(opts));
+    refuse = true;
+    env.bridge.drop_connections();
+    CHECK(wait_until([&] { return c.state() == ConnectionState::Disconnected; }));
+    // connect() works again after giving up.
+    refuse = false;
+    CHECK(c.connect(opts));
+}
+
+TEST_CASE(revocation_closes_and_stops_reconnect) {
+    Env env;
+    auto victim_creds = env.tv();
+    Client admin, victim;
+    REQUIRE(admin.connect(env.options(env.desktop(true))));
+    REQUIRE(victim.connect(env.options(victim_creds)));
+    CHECK(await(admin.devices().revoke(victim_creds.device_id)));
+    CHECK(wait_until([&] { return victim.state() == ConnectionState::Disconnected; }));
+    CHECK(await(admin.devices().revoke(victim_creds.device_id)).code() == ErrorCode::NotFound);
+}
+
+TEST_CASE(raw_mac_and_replay_rejection) {
+    Env env;
+    auto creds = env.desktop();
+    for (int variant = 0; variant < 3; ++variant) {
+        auto t = env.raw_transport();
+        REQUIRE(t);
+        auto hello = proto::decode_server_message(receive_text(*t));
+        REQUIRE(hello);
+        std::string server_nonce = std::get<proto::Event>(*hello.value).payload["server_nonce"];
+        std::string cn = proto::generate_nonce();
+        proto::Request login;
+        login.id = "l";
+        login.method = "auth.login";
+        login.params = {{"device_id", creds.device_id}, {"client_nonce", cn},
+                        {"proof", *proto::login_proof(creds.device_secret, server_nonce, cn)}};
+        REQUIRE(t->send(proto::encode(login)));
+        CHECK(receive_text(*t).find("\"status\":\"success\"") != std::string::npos);
+        auto key = *proto::derive_session_key(creds.device_secret, server_nonce, cn);
+        proto::Request r;
+        r.id = "r1";
+        r.method = "system.getStatus";
+        std::string first = proto::sign_request(r, 1, key);
+        REQUIRE(t->send(first));
+        CHECK(receive_text(*t).find("\"status\":\"success\"") != std::string::npos);
+        std::string bad;
+        if (variant == 0) {
+            bad = first;  // exact replay
+        } else if (variant == 1) {
+            bad = proto::sign_request(r, 2, key);
+            bad[bad.find("\"mac\":\"") + 7] = bad[bad.find("\"mac\":\"") + 7] == 'a' ? 'b' : 'a';
+        } else {
+            r.id = "r2";
+            bad = proto::encode(r);  // unsigned after login
+        }
+        REQUIRE(t->send(bad));
+        CHECK(receive_text(*t).find("REPLAY_DETECTED") != std::string::npos);
+        CHECK(receive_text(*t) == "<closed>");
+    }
+}
+
+TEST_CASE(raw_invalid_messages_and_limits) {
+    Env env;
+    auto t = env.raw_transport();
+    REQUIRE(t);
+    receive_text(*t);  // hello
+    REQUIRE(t->send("{not json"));
+    auto resp = receive_text(*t);
+    CHECK(resp.find("INVALID_REQUEST") != std::string::npos);
+    CHECK(resp.find("\"id\":null") != std::string::npos);
+    REQUIRE(t->send(R"({"protocol":"nova.bridge","version":"2.0","id":"v","method":"system.getInfo"})"));
+    resp = receive_text(*t);
+    CHECK(resp.find("UNSUPPORTED_VERSION") != std::string::npos);
+    CHECK(resp.find("\"id\":\"v\"") != std::string::npos);
+    std::string big = R"({"protocol":"nova.bridge","version":"1.0","id":"b","method":"system.getInfo","params":{"x":")" +
+                      std::string(proto::kMaxMessageBytes, 'x') + "\"}}";
+    t->send(big);
+    resp = receive_text(*t);
+    if (use_tcp()) CHECK(resp == "<closed>");  // WebSocket layer closes with 1009
+    else CHECK(resp.find("PAYLOAD_TOO_LARGE") != std::string::npos);
+}
+
+TEST_CASE(rate_limit) {
+    Env env;
+    auto t = env.raw_transport();
+    REQUIRE(t);
+    receive_text(*t);
+    proto::Request r;
+    r.method = "system.getInfo";
+    for (int i = 0; i < 60; ++i) {
+        r.id = "q" + std::to_string(i);
+        t->send(proto::encode(r));
+    }
+    int limited = 0;
+    for (int i = 0; i < 60; ++i) limited += receive_text(*t).find("RATE_LIMITED") != std::string::npos;
+    CHECK(limited >= 15);
+}
+
+NOVA_TEST_MAIN()

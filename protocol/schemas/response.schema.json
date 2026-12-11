@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.nova-bridge.invalid/v1/response.schema.json",
+  "title": "NOVA response envelope (PROTOCOL.md section 2)",
+  "type": "object",
+  "required": [
+    "protocol",
+    "version",
+    "id",
+    "status"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "nova.bridge"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]{1,4}$"
+    },
+    "id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "status": {
+      "enum": [
+        "success",
+        "error"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "status": {
+          "const": "success"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    {
+      "properties": {
+        "status": {
+          "const": "error"
+        },
+        "error": {
+          "$ref": "error.schema.json"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "not": {
+        "required": [
+          "result"
+        ]
+      }
+    }
+  ]
+}

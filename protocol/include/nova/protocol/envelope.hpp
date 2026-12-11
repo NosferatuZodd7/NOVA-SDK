@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: MIT
+// Message envelopes (PROTOCOL.md §2) with strict decoding.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+
+#include <nlohmann/json.hpp>
+
+#include "nova/protocol/errors.hpp"
+#include "nova/protocol/version.hpp"
+
+namespace nova::protocol {
+
+struct Limits {
+    std::size_t max_message_bytes = kMaxMessageBytes;
+    std::size_t max_depth = 32;  // JSON nesting depth
+};
+
+struct Request {
+    std::string id;
+    std::string method;
+    nlohmann::json params = nlohmann::json::object();
+    std::optional<std::uint32_t> deadline_ms;
+    std::optional<std::uint64_t> seq;
+    std::optional<std::string> mac;
+    std::optional<std::string> idempotency_key;
+};
+
+struct Response {
+    std::optional<std::string> id;  // nullopt -> "id":null
+    bool ok = true;
+    nlohmann::json result;           // when ok
+    ErrorInfo error;                 // when !ok
+
+    static Response success(std::string id, nlohmann::json result) {
+        Response r; r.id = std::move(id); r.ok = true; r.result = std::move(result); return r;
+    }
+    static Response failure(std::optional<std::string> id, ErrorInfo e) {
+        Response r; r.id = std::move(id); r.ok = false; r.error = std::move(e); return r;
+    }
+};
+
+struct Event {
+    std::string event;
+    std::string event_id;
+    std::string schema = std::string(kEventSchemaVersion);
+    std::string ts;
+    std::uint64_t seq = 0;
+    std::string source = "nova";
+    std::optional<std::string> correlation_id;
+    nlohmann::json payload = nlohmann::json::object();
+};
+
+// Encoders produce compact JSON with sorted keys (so the top-level "mac" is
+// emitted before "params", see §4.3).
+nlohmann::json to_json(const Request& r);
+nlohmann::json to_json(const Response& r);
+nlohmann::json to_json(const Event& e);
+std::string encode(const Request& r);
+std::string encode(const Response& r);
+std::string encode(const Event& e);
+
+template <typename T>
+struct Decoded {
+    std::optional<T> value;
+    ErrorInfo error;                 // valid when !value
+    std::optional<std::string> id;   // request id if it could be recovered (for error replies)
+    explicit operator bool() const { return value.has_value(); }
+};
+
+// Parse JSON text with size and depth limits. Errors: PAYLOAD_TOO_LARGE, INVALID_REQUEST.
+Decoded<nlohmann::json> parse_json(std::string_view text, const Limits& limits = {});
+
+// Server side: strict request validation. Unknown top-level fields are ignored (§9).
+Decoded<Request> decode_request(std::string_view text, const Limits& limits = {});
+Decoded<Request> request_from_json(const nlohmann::json& j);
+
+// Client side: a message from the server is either a response or an event.
+using ServerMessage = std::variant<Response, Event>;
+Decoded<ServerMessage> decode_server_message(std::string_view text, const Limits& limits = {});
+Decoded<Response> response_from_json(const nlohmann::json& j);
+Decoded<Event> event_from_json(const nlohmann::json& j);
+
+// Envelope field validators (shared with the client and the server).
+bool is_valid_request_id(std::string_view id);
+bool is_valid_method_name(std::string_view m);
+bool is_valid_event_name(std::string_view e);
+// Returns the major version for "major.minor", nullopt if malformed.
+std::optional<int> parse_version_major(std::string_view v);
+
+}  // namespace nova::protocol

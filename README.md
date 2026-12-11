@@ -1,0 +1,114 @@
+<img src="docs/assets/logo.png" width="160">
+
+# NOVA-SDK
+
+Client SDK for the **NOVA Bridge protocol** ([docs/PROTOCOL.md](docs/PROTOCOL.md)):
+the WebSocket/JSON API that NOVA-HEN (the Bridge server) exposes on a console
+and that apps such as OrbisLink and OrbisLinkTV use.
+
+What is in this repository:
+
+| Component | Target | What it is |
+|---|---|---|
+| `protocol/` | `nova::protocol` | Socket-free protocol library: envelopes, strict JSON validation, error codes, scopes, capabilities, jobs, pairing/login proofs, per-message MAC, SHA-256/HMAC/SHA-1/base64, RFC 6455 frame + handshake codec. Shared with the Bridge server. |
+| `client/` | `nova::client` | C++17 client: connect, pairing, login, typed domain APIs, futures, deadlines, events, reconnect with backoff. TCP WebSocket and in-process transports. |
+| `capi/` | `nova::c`, `nova::c_static` | Stable C ABI (`nova/nova_c.h`) for other languages. |
+| `mock_bridge/` | `nova::mock_bridge`, `nova-mock-bridge` | Mock Bridge implementing the server side of the protocol from JSON fixtures (`fixtures/`). For tests and for app development without a console. |
+| `protocol/schemas/` | | JSON Schemas (draft 2020-12) of the wire messages. |
+
+Status: **0.1.0, unreleased**. Everything here is tested against the mock
+Bridge only. Nothing has been validated on console hardware.
+
+## Build
+
+Requirements: CMake ≥ 3.16, a C++17 compiler (tested with GCC 13 and Clang 18),
+POSIX sockets (Linux, macOS). Python 3 with `jsonschema` is optional (schema
+contract test). No other dependencies: nlohmann/json is vendored.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNOVA_WARNINGS_AS_ERRORS=ON
+cmake --build build -j2
+ctest --test-dir build --output-on-failure
+```
+
+Options: `NOVA_BUILD_CLIENT`, `NOVA_BUILD_C_API`, `NOVA_BUILD_MOCK_BRIDGE`,
+`NOVA_BUILD_TESTS`, `NOVA_BUILD_EXAMPLES`, `NOVA_INSTALL` (the last four default
+to ON only when this is the top-level project), `NOVA_WARNINGS_AS_ERRORS`.
+
+### Using it from another CMake project
+
+```cmake
+# Either vendored: tests, examples and the mock are not built in this mode
+add_subdirectory(third_party/nova-sdk)
+# or installed (cmake --install build --prefix <prefix>)
+find_package(nova-sdk 0.1 REQUIRED)
+
+target_link_libraries(my_server PRIVATE nova::protocol)  # Bridge side
+target_link_libraries(my_app PRIVATE nova::client)       # C++ client
+target_link_libraries(my_tool PRIVATE nova::c)           # C ABI
+```
+
+## Quick start
+
+Run the mock Bridge (prints the pairing code like the console would):
+
+```sh
+./build/mock_bridge/nova-mock-bridge --pairing-code 123456
+# or skip pairing: --provision-device desktop prints device credentials as JSON
+```
+
+C++:
+
+```cpp
+#include "nova/client.hpp"
+
+nova::Client client;
+nova::ConnectionOptions opts;
+opts.endpoint.host = "127.0.0.1";                       // console address
+opts.credentials = nova::DeviceCredentials{id, secret};  // from pairing
+if (auto r = client.connect(opts); !r) { /* r.error().code, r.error().message */ }
+
+auto info = client.system().get_info().get();            // nova::Result<SystemInfo>
+if (info) std::cout << info->platform << "\n";
+
+client.subscribe({"job.*"}, [](const nova::EventMessage& e) { /* on I/O thread */ });
+```
+
+C:
+
+```c
+nova_client_t* c; nova_connect_options_t o; char* json = NULL;
+nova_client_create(&c);
+nova_connect_options_init(&o);
+o.host = "127.0.0.1";
+nova_client_connect(c, &o, NULL);
+nova_client_get_system_info(c, &json);
+nova_string_free(json);
+nova_client_destroy(c);
+```
+
+Full examples: [examples/cpp_list_capabilities.cpp](examples/cpp_list_capabilities.cpp),
+[examples/c_system_info.c](examples/c_system_info.c). API guide: [docs/API.md](docs/API.md).
+
+## Security notes and limitations
+
+- **No TLS in protocol v1.** Requests are authenticated (HMAC session key),
+  integrity-protected and replay-protected (`seq` + `mac`), but **not
+  encrypted**. Anyone on the LAN can read the traffic, and a passive observer
+  of the pairing exchange can learn the device secret. Pair only on a trusted
+  network. TLS or an ECDH pairing is planned for protocol v1.1.
+- Responses and events from the Bridge are not MACed in v1.
+- The device secret is returned by `pair_complete`; store it in the platform's
+  secure storage. The SDK never logs secrets, proofs or MACs.
+- The TCP transport is POSIX only; Windows (winsock) is a TODO. The in-process
+  transport works everywhere.
+- The mock Bridge is a development tool; it prints pairing codes to stdout on
+  purpose (it plays the console screen) and keeps devices in memory only.
+
+## License
+
+MIT, see [LICENSE](LICENSE). MIT was chosen as the default so that both console
+payloads and AGPL applications can link the SDK; this is **pending maintainer
+confirmation**. Third-party code: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Versioning policy: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Changes:
+[CHANGELOG.md](CHANGELOG.md).

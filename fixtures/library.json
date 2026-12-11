@@ -1,0 +1,37 @@
+{
+  "active": {
+    "title_id": "TEST00001",
+    "name": "Sample Game One",
+    "started_at": "2026-12-11T10:00:00.000Z"
+  },
+  "items": [
+    {
+      "title_id": "TEST00001",
+      "name": "Sample Game 1"
+    },
+    {
+      "title_id": "TEST00002",
+      "name": "Sample Game 2"
+    },
+    {
+      "title_id": "TEST00003",
+      "name": "Sample Game 3"
+    },
+    {
+      "title_id": "TEST00004",
+      "name": "Sample Game 4"
+    },
+    {
+      "title_id": "TEST00005",
+      "name": "Sample Game 5"
+    },
+    {
+      "title_id": "TEST00006",
+      "name": "Sample Game 6"
+    },
+    {
+      "title_id": "TEST00007",
+      "name": "Sample Game 7"
+    }
+  ]
+}

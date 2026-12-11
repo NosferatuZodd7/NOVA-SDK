@@ -1,0 +1,261 @@
+# NOVA Bridge protocol — version 1.0
+
+Status: **draft contract, v1.0**. This file is the single source of truth for the
+wire format shared by NOVA-SDK (clients) and NOVA-HEN (the Bridge server).
+OrbisLink and OrbisLinkTV link here instead of copying it.
+
+JSON Schemas for every message live in `protocol/schemas/` and are normative
+where this prose and a schema disagree.
+
+## 1. Transport
+
+- One WebSocket connection (RFC 6455, text frames, UTF-8 JSON) per client
+  carries requests, responses and events. Binary/media data never goes through
+  the Bridge (Remote Play uses its own transport).
+- Default endpoint: `ws://<console>:7710/nova/v1`. Port 7710 was chosen to avoid
+  the ports already used by known homebrew services (2121, 2323, 3232, 8000,
+  8080, 9020, 9021, 9023, 9081, 9090, 12800).
+- The server binds to the LAN interface only when LAN access is enabled in the
+  NOVA configuration (opt-in); by default it binds to `127.0.0.1`.
+- **No TLS in v1.** The console runtime has no TLS stack we can rely on. v1
+  therefore provides authentication, integrity and replay protection (§4), but
+  **not confidentiality**: anyone on the LAN can read traffic, and a passive
+  observer of the *pairing exchange* can learn the device secret. Pair only on a
+  trusted network. TLS or an ECDH pairing exchange is planned for v1.1.
+- Limits: frame ≤ 256 KiB (server closes with 1009 above it), ≤ 64 requests in
+  flight per connection, list results paginated (`limit` ≤ 200, `cursor`).
+
+## 2. Envelopes
+
+Every message has `protocol: "nova.bridge"` and `version: "1.0"` (major.minor).
+A peer accepts any `1.x` and rejects other majors with `UNSUPPORTED_VERSION`.
+
+Request (client → server):
+```json
+{"protocol":"nova.bridge","version":"1.0","id":"c-42","method":"system.getInfo",
+ "params":{},"deadline_ms":5000,"seq":7,"mac":"<64 hex>"}
+```
+- `id`: client-chosen string, unique per connection, ≤ 64 chars.
+- `deadline_ms`: optional, server gives up and answers `DEADLINE_EXCEEDED`.
+- `seq`, `mac`: required after login (§4.3), absent before.
+- `idempotency_key`: optional on methods that start jobs.
+
+Success response:
+```json
+{"protocol":"nova.bridge","version":"1.0","id":"c-42","status":"success","result":{}}
+```
+Error response:
+```json
+{"protocol":"nova.bridge","version":"1.0","id":"c-42","status":"error",
+ "error":{"code":"CAPABILITY_UNAVAILABLE","message":"…","retryable":false,"details":{}}}
+```
+Event (server → client):
+```json
+{"protocol":"nova.bridge","version":"1.0","type":"event","event":"job.progress",
+ "event_id":"e-1f…","schema":"1.0","ts":"2026-12-11T10:00:00.000Z","seq":118,
+ "source":"nova","correlation_id":"job-9","payload":{}}
+```
+- An error response whose request `id` could not be determined (unparseable
+  JSON, missing or invalid `id`) carries `"id":null`.
+- `seq` on events is a monotonic counter per Bridge instance (not per client);
+  clients use `event_id` to deduplicate. Delivery is at-most-once per
+  connection; after reconnecting, clients resubscribe and re-read state.
+
+## 3. Error codes (stable)
+
+| Code | Meaning | retryable |
+|---|---|---|
+| `INVALID_REQUEST` | malformed JSON / envelope / params fail schema | no |
+| `UNSUPPORTED_VERSION` | protocol major not supported | no |
+| `METHOD_NOT_FOUND` | unknown method | no |
+| `UNAUTHENTICATED` | not logged in, bad proof, expired or revoked | no |
+| `PERMISSION_DENIED` | session lacks the method's scope | no |
+| `CAPABILITY_UNSUPPORTED` | provider does not implement the capability | no |
+| `CAPABILITY_UNAVAILABLE` | implemented but not usable right now | yes |
+| `NOT_FOUND` | target object does not exist | no |
+| `CONFLICT` | state conflict (e.g. job already finished) | no |
+| `RATE_LIMITED` | too many requests; `details.retry_after_ms` | yes |
+| `PAYLOAD_TOO_LARGE` | message over the limit | no |
+| `DEADLINE_EXCEEDED` | deadline passed | yes |
+| `BACKEND_ERROR` | provider/platform failure | yes |
+| `INTERNAL` | bug in the Bridge | no |
+| `REPLAY_DETECTED` | `seq` not increasing or bad `mac` | no |
+
+## 4. Security
+
+### 4.1 Scopes
+`READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`,
+`MEDIA_STREAM`, `MEDIA_EXPORT`, `MANAGE_PLUGINS`, `MANAGE_PROFILES`,
+`MANAGE_JOBS`, `ADMIN_OPERATIONS`.
+
+Default grant by `client_kind`:
+- `tv`: `READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`, `MEDIA_STREAM`.
+- `desktop`: the above plus `MEDIA_EXPORT`, `MANAGE_PROFILES`, `MANAGE_JOBS`.
+- `MANAGE_PLUGINS` and `ADMIN_OPERATIONS` are never granted by default; the user
+  must approve them on the console during pairing.
+- A client can request fewer scopes than its default; never more than approved.
+
+### 4.2 Pairing
+1. `auth.pair.begin` `{client_name, client_kind, requested_scopes[], client_nonce}`
+   → `{pairing_id, expires_in_ms}`. `client_nonce` is 32 lowercase hex chars. The console shows a 6-digit code and the
+   client name (console notification). At most one pending pairing; 3 failed
+   completions or 120 s expiry cancel it.
+2. `auth.pair.complete` `{pairing_id, proof}` where
+   `proof = hex(HMAC-SHA256(key=code_ascii, msg="nova-pair|" + pairing_id + "|" + client_nonce))`
+   → `{device_id, device_secret (64 hex), granted_scopes[]}`.
+3. The client stores `device_id` + `device_secret` in secure storage. The secret
+   is never sent again. Devices are listed/revoked from the console
+   (`auth.devices.list`, `auth.devices.revoke`, the latter needs `ADMIN_OPERATIONS`
+   or a local console action).
+
+### 4.3 Login and per-message integrity
+- On WebSocket open the server sends a `hello` event:
+  `payload: {server_nonce (32 hex), bridge_version, protocol_versions:["1.0"], provider}`.
+- `auth.login` `{device_id, client_nonce (32 hex), proof}` with
+  `proof = hex(HMAC-SHA256(device_secret, "nova-login|" + server_nonce + "|" + client_nonce))`
+  → `{session_expires_in_ms, granted_scopes[], capabilities: <manifest>}`.
+  (Clarification: `capabilities` here is the array of Capability objects, i.e.
+  the same array as `system.getCapabilities().capabilities`.)
+- `session_key = HMAC-SHA256(device_secret, "nova-session|" + server_nonce + "|" + client_nonce)`.
+- Byte conventions (clarification): every HMAC message is the UTF-8 bytes of the
+  string shown. When `device_secret` is used as an HMAC key, the key is the
+  **32 raw bytes** decoded from its 64-hex form (not the ASCII hex text). The
+  pairing code key is the 6 ASCII digits. `session_key` is the raw 32-byte HMAC
+  output and is used as raw key bytes. Every `hex(...)` is lowercase. Test
+  vectors are in Appendix A.
+- Every later request carries `seq` (strictly increasing integer, start 1) and
+  `mac`. To compute `mac`: serialize the request with `"mac":""`, compute
+  `hex(HMAC-SHA256(session_key, text))`, then replace the first occurrence of
+  `"mac":""` with `"mac":"<hex>"`. The server reverses this on the raw text
+  (replace the first `"mac":"<64 hex>"` with `"mac":""`) and verifies.
+  The text must be compact around the `mac` member (no whitespace inside
+  `"mac":""`). The receiver also checks that the hex it replaced equals the
+  parsed top-level `mac` value, so a nested `"mac"` key that happens to come
+  first makes verification fail instead of being ambiguous; senders should
+  therefore emit the top-level `mac` member before `params` (sorted keys do this).
+  A bad mac or non-increasing seq → `REPLAY_DETECTED` and the connection closes.
+- Sessions last 1 h; revocation closes all of that device's connections.
+- Pre-login only `auth.pair.begin`, `auth.pair.complete`, `auth.login` and
+  `system.getInfo` (reduced: no firmware/provider details) are allowed.
+- Rate limits: 20 requests/s per connection (burst 40); 5 failed logins per
+  minute per remote address.
+- Secrets, proofs, codes and macs are never logged.
+
+## 5. Capabilities
+
+`system.getCapabilities` → `{capabilities: [Capability]}`:
+```json
+{"id":"telemetry.metrics","supported":true,"available":true,
+ "permission_required":"READ_TELEMETRY","granted":true,"provider":"nova",
+ "platforms":["ps4"],"limitations":[],"version":"1.0"}
+```
+`supported` = the provider implements it; `available` = usable now;
+`granted` = the current session has the scope. A method whose capability is not
+supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
+
+## 6. Methods (v1.0)
+
+| Method | Scope | Capability id | Notes |
+|---|---|---|---|
+| `auth.pair.begin` / `auth.pair.complete` / `auth.login` | — | — | §4 |
+| `auth.devices.list` | `ADMIN_OPERATIONS` | `auth.devices` | |
+| `auth.devices.revoke` `{device_id}` | `ADMIN_OPERATIONS` | `auth.devices` | |
+| `system.getInfo` | `READ_SYSTEM` | `system.info` | `{bridge_version, protocol_version, platform: ps4\|ps5\|host, firmware?, provider:{id,name,version}}` |
+| `system.getStatus` | `READ_SYSTEM` | `system.status` | `{uptime_ms, connections, lan_enabled}` |
+| `system.getCapabilities` | `READ_SYSTEM` | `system.capabilities` | §5 |
+| `system.getHealth` | `READ_SYSTEM` | `system.health` | `{status: ok\|degraded\|failing, checks:[{id,status,message}]}` |
+| `games.getActive` | `READ_LIBRARY` | `games.active` | `{title_id, name, started_at}` or `null` |
+| `games.getLibrary` `{cursor?, limit?}` | `READ_LIBRARY` | `games.library` | paginated |
+| `sessions.list` / `sessions.getActive` | `READ_SYSTEM` | `sessions` | Bridge client sessions (metadata only) |
+| `plugins.list` / `plugins.getInfo {id}` / `plugins.getHealth {id}` | `READ_SYSTEM` | `plugins.read` | |
+| `plugins.setEnabled {id, enabled}` | `MANAGE_PLUGINS` | `plugins.manage` | takes effect on next load; returns job |
+| `telemetry.getMetrics` | `READ_TELEMETRY` | `telemetry.metrics` | each metric `{id, value, unit, ts, quality: measured\|estimated\|unavailable, source}` |
+| `profiles.list` / `profiles.get {id}` | `READ_SYSTEM` | `profiles` | NOVA-owned config profiles |
+| `profiles.apply {id}` / `profiles.reset` | `MANAGE_PROFILES` | `profiles` | snapshot before apply, restore on failure |
+| `diagnostics.getHealth` / `diagnostics.getLogs {cursor?, limit?, level?}` | `READ_DIAGNOSTICS` | `diagnostics` | redacted |
+| `diagnostics.getReport` | `READ_DIAGNOSTICS` | `diagnostics` | returns job |
+| `notifications.list` / `notifications.acknowledge {id}` | `READ_SYSTEM` | `notifications` | |
+| `events.subscribe {events:[pattern]}` / `events.unsubscribe` | `READ_SYSTEM` | `events` | patterns `job.*`, `system.*`, exact names |
+| `jobs.get {job_id}` / `jobs.list` | `READ_SYSTEM` | `jobs` | |
+| `jobs.cancel {job_id}` | `MANAGE_JOBS` | `jobs` | |
+
+There is no shell, memory, process-control or arbitrary-path method, and there
+will not be one in the public API.
+
+## 7. Jobs
+
+`{job_id, kind, state: queued|running|completed|failed|cancelled, progress: 0..1,
+phase, created_at, updated_at, result?, error?}`. Events `job.started`,
+`job.progress`, `job.completed`, `job.failed`, `job.cancelled` carry the job
+object as payload with `correlation_id = job_id`. A repeated
+`idempotency_key` for the same method within 10 min returns the same job.
+
+## 8. Events (v1.0)
+
+`hello`, `device.connected`, `device.disconnected`, `game.launching`,
+`game.started`, `game.exited`, `plugin.loaded`, `plugin.failed`,
+`session.started`, `session.ended`, `session.reconnecting`, `storage.changed`,
+`system.warning`, `system.health_changed`, `job.*`, `update.completed`.
+A provider only emits the events it can observe; the capability manifest lists
+event support as capability `events.<name>`.
+
+## 9. Versioning
+
+Protocol: major.minor; minors are additive (new methods, optional fields,
+events). Unknown fields are ignored. Removed methods go through one minor with
+`deprecated: true` in the manifest first. SDK and Bridge follow SemVer
+independently; the contract test suite runs the SDK against the Bridge.
+
+## Appendix A. Test vectors
+
+All values are lowercase hex; strings are UTF-8. They are checked by
+`tests/test_crypto.cpp` and were cross-checked with Python's `hmac` module.
+
+| Input | Value |
+|---|---|
+| pairing code | `123456` |
+| `pairing_id` | `p-0001` |
+| `client_nonce` | `000102030405060708090a0b0c0d0e0f` |
+| `server_nonce` | `0f0e0d0c0b0a09080706050403020100` |
+| `device_secret` | `00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff` |
+| pairing `proof` | `0d150dcaf907edd6feee9166593ce849db1674277bafcf467723aeb13d0d71cf` |
+| login `proof` | `f8d7a9a99390edf55f8f28be11a747cb6ae9a42ee47bcb6aab42294daa519a9e` |
+| `session_key` | `efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a` |
+
+Signed request with that session key (`seq` 1). Text that is MACed:
+```
+{"id":"c-1","mac":"","method":"system.getInfo","params":{},"protocol":"nova.bridge","seq":1,"version":"1.0"}
+```
+Wire text:
+```
+{"id":"c-1","mac":"22c5c71595a59c7a79d0ad81c9824fc37d5604730cb047c16e9d90846140d90b","method":"system.getInfo","params":{},"protocol":"nova.bridge","seq":1,"version":"1.0"}
+```
+
+## Appendix B. Result shapes (informative)
+
+§6 fixes method names, scopes and capabilities; the shapes below are the ones
+NOVA-SDK 0.1 parses and the mock Bridge returns. Clients ignore unknown fields.
+Paginated results are `{items: [...], next_cursor: string|null}`; `cursor` is
+opaque to clients.
+
+| Method | Result |
+|---|---|
+| `auth.pair.begin` | `{pairing_id, expires_in_ms}` |
+| `auth.pair.complete` | `{device_id, device_secret, granted_scopes[]}` |
+| `auth.devices.list` | `{devices: [{device_id, client_name, client_kind, granted_scopes[], paired_at}]}` |
+| `auth.devices.revoke` | `{revoked: device_id}` |
+| `system.getCapabilities` | `{capabilities: [Capability]}` |
+| `games.getActive` | `{title_id, name, started_at}` or `null` |
+| `games.getLibrary` | page of `{title_id, name}` |
+| `sessions.list` | `{sessions: [Session]}`; Session = `{session_id, device_id, client_name, client_kind, started_at, active}` |
+| `sessions.getActive` | the caller's own Session |
+| `plugins.list` | `{plugins: [{id, name, version, enabled, loaded}]}` |
+| `plugins.getInfo` | one plugin object; `plugins.getHealth` → health object as `system.getHealth` |
+| `plugins.setEnabled`, `diagnostics.getReport` | Job (§7) |
+| `telemetry.getMetrics` | `{metrics: [Metric]}` |
+| `profiles.list` | `{profiles: [{id, name, description, active}], active_profile}` |
+| `profiles.get` | one profile; `profiles.apply` / `profiles.reset` → `{active_profile: id\|null}` |
+| `diagnostics.getHealth` | health object; `diagnostics.getLogs` → page of `{ts, level, message, source}` (`level` filter is a minimum: debug < info < warn < error) |
+| `notifications.list` | `{notifications: [{id, ts, level, title, message, acknowledged}]}`; `acknowledge` → `{id, acknowledged: true}` |
+| `events.subscribe` / `events.unsubscribe` | `{subscribed: [pattern]}`; `unsubscribe` without `events` removes all |
+| `jobs.get` / `jobs.cancel` | Job; `jobs.list` → `{jobs: [Job]}` |

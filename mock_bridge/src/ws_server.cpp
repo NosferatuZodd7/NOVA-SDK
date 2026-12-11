@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: MIT
+#include "ws_server.hpp"
+
+#include <chrono>
+
+#include "nova/protocol/websocket.hpp"
+#include "socket_util.hpp"
+
+namespace nova::mock::detail {
+
+namespace ws = protocol::ws;
+namespace net = nova::detail;
+
+struct WsServer::ConnIo {
+    std::mutex wmu;
+    int fd = -1;
+    bool closed = false;  // close frame sent / socket shut down
+    std::atomic<bool> done{false};
+
+    bool write(const std::string& bytes) {
+        std::lock_guard<std::mutex> lock(wmu);
+        return !closed && fd >= 0 && net::send_all(fd, bytes.data(), bytes.size());
+    }
+    void close_with(std::uint16_t code) {
+        std::lock_guard<std::mutex> lock(wmu);
+        if (closed || fd < 0) return;
+        closed = true;
+        auto frame = ws::encode_close(ws::Role::Server, code);
+        net::send_all(fd, frame.data(), frame.size());
+        net::shutdown_socket(fd);
+    }
+};
+
+Result<std::uint16_t> WsServer::start(const std::string& host, std::uint16_t port) {
+    std::string err;
+    std::uint16_t bound = 0;
+    listen_fd_ = net::tcp_listen(host, port, bound, err);
+    if (listen_fd_ < 0) return make_error(ErrorCode::TransportError, err);
+    accept_thread_ = std::thread([this] { accept_loop(); });
+    return bound;
+}
+
+void WsServer::stop() {
+    if (stopping_.exchange(true)) return;
+    if (accept_thread_.joinable()) accept_thread_.join();
+    net::close_socket(listen_fd_);
+    listen_fd_ = -1;
+    std::vector<Worker> workers;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        workers.swap(workers_);
+    }
+    for (auto& w : workers) {
+        {
+            std::lock_guard<std::mutex> lock(w.io->wmu);
+            net::shutdown_socket(w.io->fd);
+        }
+        w.thread.join();
+    }
+}
+
+void WsServer::accept_loop() {
+    while (!stopping_) {
+        if (net::wait_readable(listen_fd_, 100) != net::WaitResult::Ready) continue;
+        std::string remote;
+        int fd = net::tcp_accept(listen_fd_, remote);
+        if (fd < 0) continue;
+        auto io = std::make_shared<ConnIo>();
+        io->fd = fd;
+        std::lock_guard<std::mutex> lock(mu_);
+        // Reap finished workers so a long-running mock does not accumulate threads.
+        for (auto it = workers_.begin(); it != workers_.end();) {
+            if (it->io->done) {
+                it->thread.join();
+                it = workers_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        workers_.push_back({std::thread([this, io, remote] {
+                                (void)remote;
+                                serve(io);
+                                io->done = true;
+                            }),
+                            io});
+    }
+}
+
+void WsServer::serve(std::shared_ptr<ConnIo> io) {
+    char buf[16384];
+    std::string head;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    ws::UpgradeRequest req;
+    std::size_t consumed = 0;
+    std::string err;
+    bool upgraded = false;
+    while (!stopping_ && std::chrono::steady_clock::now() < deadline) {
+        auto st = ws::parse_upgrade_request(head, req, consumed, err);
+        if (st == ws::ParseStatus::Invalid) {
+            io->write(ws::make_http_error(400, "Bad Request"));
+            break;
+        }
+        if (st == ws::ParseStatus::Ok) {
+            if (req.path != protocol::kDefaultPath) {
+                io->write(ws::make_http_error(404, "Not Found"));
+                break;
+            }
+            upgraded = io->write(ws::make_upgrade_response(req.key));
+            break;
+        }
+        if (net::wait_readable(io->fd, 100) != net::WaitResult::Ready) continue;
+        long n = net::recv_some(io->fd, buf, sizeof buf);
+        if (n <= 0) break;
+        head.append(buf, std::size_t(n));
+    }
+
+    if (upgraded) {
+        ws::Decoder decoder(ws::Role::Server);
+        decoder.feed(head.data() + consumed, head.size() - consumed);
+        InProcessServer::Peer peer;
+        std::weak_ptr<ConnIo> weak = io;
+        peer.deliver = [weak](const std::string& text) {
+            if (auto p = weak.lock()) p->write(ws::encode_message(ws::Role::Server, ws::Opcode::Text, text));
+        };
+        peer.close = [weak] {
+            if (auto p = weak.lock()) p->close_with(ws::close_code::Normal);
+        };
+        auto id = handler_.on_open(peer);
+        bool running = id.has_value();
+        while (running && !stopping_) {
+            ws::Message m;
+            auto st = decoder.next(m);
+            if (st == ws::Decoder::Status::Error) {
+                io->close_with(decoder.error_code());
+                break;
+            }
+            if (st == ws::Decoder::Status::Message) {
+                switch (m.opcode) {
+                    case ws::Opcode::Text: handler_.on_message(*id, m.payload); break;
+                    case ws::Opcode::Ping: io->write(ws::encode_message(ws::Role::Server, ws::Opcode::Pong, m.payload)); break;
+                    case ws::Opcode::Pong: break;
+                    case ws::Opcode::Close: io->close_with(ws::close_code::Normal); running = false; break;
+                    default: io->close_with(ws::close_code::UnsupportedData); running = false; break;
+                }
+                continue;
+            }
+            auto w = net::wait_readable(io->fd, 200);
+            if (w == net::WaitResult::Timeout) continue;
+            long n = w == net::WaitResult::Ready ? net::recv_some(io->fd, buf, sizeof buf) : -1;
+            if (n <= 0) break;
+            decoder.feed(buf, std::size_t(n));
+        }
+        if (id) handler_.on_close(*id);  // no-op if the bridge already closed it
+    }
+    std::lock_guard<std::mutex> lock(io->wmu);
+    net::shutdown_socket(io->fd);
+    net::close_socket(io->fd);
+    io->fd = -1;
+}
+
+}  // namespace nova::mock::detail

@@ -1,0 +1,386 @@
+{
+  "provider": "mock",
+  "capabilities": [
+    {
+      "id": "auth.devices",
+      "supported": true,
+      "available": true,
+      "permission_required": "ADMIN_OPERATIONS",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "system.info",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "system.status",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "system.capabilities",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "system.health",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "games.active",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_LIBRARY",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "games.library",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_LIBRARY",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "sessions",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "plugins.read",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "plugins.manage",
+      "supported": true,
+      "available": true,
+      "permission_required": "MANAGE_PLUGINS",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "changes take effect on next load"
+      ],
+      "version": "1.0"
+    },
+    {
+      "id": "telemetry.metrics",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_TELEMETRY",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "mock values; temperature is estimated"
+      ],
+      "version": "1.0"
+    },
+    {
+      "id": "profiles",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "diagnostics",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_DIAGNOSTICS",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "notifications",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "jobs",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "media.stream",
+      "supported": false,
+      "available": false,
+      "permission_required": "MEDIA_STREAM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "not provided by the mock"
+      ],
+      "version": "1.0"
+    },
+    {
+      "id": "media.export",
+      "supported": false,
+      "available": false,
+      "permission_required": "MEDIA_EXPORT",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "not provided by the mock"
+      ],
+      "version": "1.0"
+    },
+    {
+      "id": "events.hello",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.device.connected",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.device.disconnected",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.session.started",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.session.ended",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.job.started",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.job.progress",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.job.completed",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.job.failed",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.job.cancelled",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [],
+      "version": "1.0"
+    },
+    {
+      "id": "events.game.launching",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "emitted only when triggered through MockBridge::emit_event"
+      ],
+      "version": "1.0"
+    },
+    {
+      "id": "events.game.started",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "emitted only when triggered through MockBridge::emit_event"
+      ],
+      "version": "1.0"
+    },
+    {
+      "id": "events.game.exited",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "emitted only when triggered through MockBridge::emit_event"
+      ],
+      "version": "1.0"
+    },
+    {
+      "id": "events.system.warning",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "emitted only when triggered through MockBridge::emit_event"
+      ],
+      "version": "1.0"
+    },
+    {
+      "id": "events.system.health_changed",
+      "supported": true,
+      "available": true,
+      "permission_required": null,
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "emitted only when triggered through MockBridge::emit_event"
+      ],
+      "version": "1.0"
+    }
+  ]
+}

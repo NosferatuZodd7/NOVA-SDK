@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.nova-bridge.invalid/v1/capability-manifest.schema.json",
+  "title": "Result of system.getCapabilities (PROTOCOL.md section 5)",
+  "type": "object",
+  "required": [
+    "capabilities"
+  ],
+  "properties": {
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/capability"
+      }
+    }
+  },
+  "$defs": {
+    "scope": {
+      "enum": [
+        "READ_SYSTEM",
+        "READ_LIBRARY",
+        "READ_TELEMETRY",
+        "READ_DIAGNOSTICS",
+        "MEDIA_STREAM",
+        "MEDIA_EXPORT",
+        "MANAGE_PLUGINS",
+        "MANAGE_PROFILES",
+        "MANAGE_JOBS",
+        "ADMIN_OPERATIONS"
+      ]
+    },
+    "capability": {
+      "type": "object",
+      "required": [
+        "id",
+        "supported",
+        "available",
+        "permission_required",
+        "granted",
+        "provider",
+        "platforms",
+        "limitations",
+        "version"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$"
+        },
+        "supported": {
+          "type": "boolean"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "permission_required": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/scope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "granted": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "limitations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+$"
+        },
+        "deprecated": {
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "properties": {
+          "supported": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "available": {
+            "const": false
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "active_profile": "default",
+  "profiles": [
+    {
+      "id": "default",
+      "name": "Default",
+      "description": "Stock NOVA settings"
+    },
+    {
+      "id": "quiet",
+      "name": "Quiet",
+      "description": "Fewer notifications"
+    },
+    {
+      "id": "dev",
+      "name": "Developer",
+      "description": "Verbose diagnostics"
+    }
+  ]
+}

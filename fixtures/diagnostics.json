@@ -1,0 +1,50 @@
+{
+  "health": {
+    "status": "degraded",
+    "checks": [
+      {
+        "id": "plugins",
+        "status": "degraded",
+        "message": "1 plugin failing"
+      }
+    ]
+  },
+  "logs": [
+    {
+      "ts": "2026-12-11T10:00:00.000Z",
+      "level": "info",
+      "message": "bridge started",
+      "source": "mock"
+    },
+    {
+      "ts": "2026-12-11T10:00:01.000Z",
+      "level": "debug",
+      "message": "fixtures loaded",
+      "source": "mock"
+    },
+    {
+      "ts": "2026-12-11T10:00:02.000Z",
+      "level": "info",
+      "message": "client connected",
+      "source": "mock"
+    },
+    {
+      "ts": "2026-12-11T10:00:03.000Z",
+      "level": "warn",
+      "message": "plugin sample.broken failed health check",
+      "source": "mock"
+    },
+    {
+      "ts": "2026-12-11T10:00:04.000Z",
+      "level": "error",
+      "message": "fixture error entry",
+      "source": "mock"
+    },
+    {
+      "ts": "2026-12-11T10:00:05.000Z",
+      "level": "info",
+      "message": "job finished",
+      "source": "mock"
+    }
+  ]
+}

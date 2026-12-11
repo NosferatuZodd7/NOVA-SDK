@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.nova-bridge.invalid/v1/request.schema.json",
+  "title": "NOVA request envelope (PROTOCOL.md section 2)",
+  "type": "object",
+  "required": [
+    "protocol",
+    "version",
+    "id",
+    "method"
+  ],
+  "properties": {
+    "protocol": {
+      "const": "nova.bridge"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]{1,4}$"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[\\x21-\\x7e]+$"
+    },
+    "method": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z][A-Za-z0-9_]*(\\.[a-z][A-Za-z0-9_]*)*$"
+    },
+    "params": {
+      "type": "object"
+    },
+    "deadline_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600000
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "mac": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "dependentRequired": {
+    "seq": [
+      "mac"
+    ],
+    "mac": [
+      "seq"
+    ]
+  }
+}

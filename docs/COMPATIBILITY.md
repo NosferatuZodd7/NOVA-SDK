@@ -1,0 +1,37 @@
+# Compatibility and versioning
+
+## Protocol
+
+The wire protocol is versioned `major.minor` (PROTOCOL.md §9) independently
+of the SDK. This SDK speaks protocol **1.x**: it sends `"version":"1.0"` and
+accepts any `1.x` from the Bridge. Minor versions are additive; the SDK
+ignores unknown fields, decodes unknown error codes as `ErrorCode::Unknown`
+and keeps unknown capabilities in the manifest.
+
+## SDK (SemVer)
+
+The SDK follows Semantic Versioning. While the version is `0.y.z`, minor
+releases may break the C++ API; this is called out in the changelog.
+
+| Surface | Stability |
+|---|---|
+| C ABI (`nova/nova_c.h`) | Stable within `NOVA_C_ABI_VERSION`. Functions are only added; enum values and struct layouts are only appended (structs carry `struct_size`). The shared library SONAME follows the ABI version (`libnova_c.so.1`). |
+| C++ API (`nova::Client`, `nova::protocol`) | Source compatible within a minor release once 1.0 is reached; no binary (ABI) guarantee for C++, rebuild against the headers you ship. |
+| `ErrorCode` / `nova_status_t` numbers | Never renumbered. |
+| JSON Schemas (`protocol/schemas`) | Follow the protocol version; the `$id` contains the protocol major (`/v1/`). |
+| Mock Bridge fixtures | Development aid, may change in any release. |
+
+## Platforms
+
+| Platform | Status |
+|---|---|
+| Linux (GCC 13, Clang 18) | Built and tested in CI |
+| macOS | Expected to work (POSIX sockets); not tested in CI |
+| Windows | Protocol library and in-process transport only; TCP transport is a TODO (winsock) |
+| Console targets | `nova::protocol` is plain C++17 with no OS calls except the replaceable random source; not built or validated on hardware |
+
+## Dependencies
+
+nlohmann/json 3.11.3 (vendored, part of the public `nova::protocol` headers).
+If your project also uses nlohmann/json, use the same version to avoid ODR
+issues.

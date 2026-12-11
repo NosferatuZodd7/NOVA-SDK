@@ -1,0 +1,26 @@
+{
+  "bridge_version": "0.1.0-mock",
+  "platform": "host",
+  "firmware": "0.00-mock",
+  "lan_enabled": false,
+  "provider": {
+    "id": "mock",
+    "name": "NOVA mock provider",
+    "version": "0.1.0"
+  },
+  "health": {
+    "status": "ok",
+    "checks": [
+      {
+        "id": "bridge",
+        "status": "ok",
+        "message": "mock bridge running"
+      },
+      {
+        "id": "storage",
+        "status": "ok",
+        "message": "mock storage"
+      }
+    ]
+  }
+}

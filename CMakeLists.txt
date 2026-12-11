@@ -1,0 +1,80 @@
+cmake_minimum_required(VERSION 3.16)
+project(nova-sdk VERSION 0.1.0 LANGUAGES C CXX)
+
+# PROJECT_IS_TOP_LEVEL exists from CMake 3.21 on.
+if(CMAKE_VERSION VERSION_LESS 3.21)
+  if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(PROJECT_IS_TOP_LEVEL ON)
+  else()
+    set(PROJECT_IS_TOP_LEVEL OFF)
+  endif()
+endif()
+
+option(NOVA_BUILD_CLIENT "Build nova::client" ON)
+option(NOVA_BUILD_C_API "Build the nova_c C ABI libraries (requires the client)" ON)
+option(NOVA_BUILD_MOCK_BRIDGE "Build the mock Bridge library and executable" ${PROJECT_IS_TOP_LEVEL})
+option(NOVA_BUILD_TESTS "Build the SDK tests" ${PROJECT_IS_TOP_LEVEL})
+option(NOVA_BUILD_EXAMPLES "Build the SDK examples" ${PROJECT_IS_TOP_LEVEL})
+option(NOVA_WARNINGS_AS_ERRORS "Compile SDK targets with -Werror" OFF)
+option(NOVA_INSTALL "Generate install and export rules" ${PROJECT_IS_TOP_LEVEL})
+
+if(NOVA_BUILD_MOCK_BRIDGE OR NOVA_BUILD_C_API)
+  set(NOVA_BUILD_CLIENT ON)
+endif()
+
+include(GNUInstallDirs)
+find_package(Threads REQUIRED)
+
+# Warnings are applied per target and never exported to consumers.
+function(nova_set_warnings target)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4)
+    if(NOVA_WARNINGS_AS_ERRORS)
+      target_compile_options(${target} PRIVATE /WX)
+    endif()
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion)
+    if(NOVA_WARNINGS_AS_ERRORS)
+      target_compile_options(${target} PRIVATE -Werror)
+    endif()
+  endif()
+endfunction()
+
+set(NOVA_EXPORT_TARGETS "")
+
+add_subdirectory(protocol)
+if(NOVA_BUILD_CLIENT)
+  add_subdirectory(client)
+endif()
+if(NOVA_BUILD_MOCK_BRIDGE)
+  add_subdirectory(mock_bridge)
+endif()
+if(NOVA_BUILD_C_API)
+  add_subdirectory(capi)
+endif()
+
+if(NOVA_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()
+if(NOVA_BUILD_EXAMPLES)
+  add_subdirectory(examples)
+endif()
+
+if(NOVA_INSTALL)
+  include(CMakePackageConfigHelpers)
+  set(NOVA_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/nova-sdk)
+  install(EXPORT nova-sdk-targets NAMESPACE nova:: DESTINATION ${NOVA_CMAKE_DIR})
+  configure_package_config_file(cmake/nova-sdkConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/nova-sdkConfig.cmake INSTALL_DESTINATION ${NOVA_CMAKE_DIR})
+  write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/nova-sdkConfigVersion.cmake
+    COMPATIBILITY SameMinorVersion)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/nova-sdkConfig.cmake
+                ${CMAKE_CURRENT_BINARY_DIR}/nova-sdkConfigVersion.cmake
+          DESTINATION ${NOVA_CMAKE_DIR})
+  install(FILES LICENSE THIRD_PARTY_NOTICES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/nova-sdk)
+  install(DIRECTORY protocol/schemas DESTINATION ${CMAKE_INSTALL_DATADIR}/nova-sdk)
+  if(NOVA_BUILD_MOCK_BRIDGE)
+    install(DIRECTORY fixtures DESTINATION ${CMAKE_INSTALL_DATADIR}/nova-sdk)
+  endif()
+endif()

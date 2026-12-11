@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: MIT
+// Mock NOVA Bridge: the server side of docs/PROTOCOL.md backed by JSON
+// fixtures. For SDK tests and for app developers without a console. It is not
+// the real Bridge and has no access to any console.
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include <nlohmann/json.hpp>
+
+#include "nova/result.hpp"
+#include "nova/transport.hpp"
+#include "nova/types.hpp"
+
+namespace nova::mock {
+
+using namespace std::chrono_literals;
+
+struct MockBridgeConfig {
+    // Directory with system.json, capabilities.json and optional library.json,
+    // plugins.json, profiles.json, telemetry.json, diagnostics.json, notifications.json.
+    std::string fixtures_dir;
+    // Fixed 6-digit pairing code (handy for tests); random per pairing when empty.
+    std::optional<std::string> pairing_code;
+    // Simulates the console user approving MANAGE_PLUGINS / ADMIN_OPERATIONS.
+    bool approve_privileged_scopes = false;
+    std::chrono::milliseconds job_step_interval = 100ms;
+    int job_steps = 4;  // progress events per job
+    std::chrono::milliseconds session_ttl = 1h;
+    std::chrono::milliseconds pairing_ttl = 120s;
+    bool rate_limits = true;  // 20 req/s (burst 40) per connection, 5 failed logins/min per address
+    // Diagnostic log lines (never contain secrets, proofs or macs).
+    std::function<void(const std::string&)> log;
+    // "Console notification": receives the pairing code and the client name.
+    std::function<void(const std::string& code, const std::string& client_name)> on_pairing_code;
+};
+
+class MockBridge final : public InProcessServer {
+public:
+    // Throws std::runtime_error if a fixture file is unreadable or malformed.
+    explicit MockBridge(MockBridgeConfig config);
+    ~MockBridge() override;
+    MockBridge(const MockBridge&) = delete;
+    MockBridge& operator=(const MockBridge&) = delete;
+
+    // In-process transport connected to this bridge.
+    std::unique_ptr<ITransport> make_transport();
+    TransportFactory transport_factory();
+
+    // WebSocket server on host:port (port 0 = ephemeral). Returns the bound port.
+    Result<std::uint16_t> listen(const std::string& host, std::uint16_t port);
+    // Stops the TCP server and closes every connection. Called by the destructor.
+    void stop();
+
+    // ---- controls for tests and demos
+    DeviceCredentials add_device(const std::string& client_name, ClientKind kind, ScopeSet scopes);
+    void emit_event(const std::string& name, nlohmann::json payload,
+                    std::optional<std::string> correlation_id = std::nullopt);
+    void drop_connections();  // simulates a network failure
+    void set_capability(const Capability& capability);  // replace/add by id (granted is computed)
+    void set_method_delay(const std::string& method, std::chrono::milliseconds delay);
+    std::optional<std::string> pending_pairing_code() const;
+    std::size_t connection_count() const;
+
+    // ---- InProcessServer
+    std::optional<std::uint64_t> on_open(Peer peer) override;
+    void on_message(std::uint64_t connection, const std::string& text) override;
+    void on_close(std::uint64_t connection) override;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace nova::mock

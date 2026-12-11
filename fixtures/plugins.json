@@ -1,0 +1,56 @@
+{
+  "plugins": [
+    {
+      "id": "sample.overlay",
+      "name": "Sample Overlay",
+      "version": "1.2.0",
+      "enabled": true,
+      "loaded": true,
+      "health": {
+        "status": "ok",
+        "checks": [
+          {
+            "id": "load",
+            "status": "ok",
+            "message": "loaded"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sample.logger",
+      "name": "Sample Logger",
+      "version": "0.3.1",
+      "enabled": false,
+      "loaded": false,
+      "health": {
+        "status": "degraded",
+        "checks": [
+          {
+            "id": "load",
+            "status": "degraded",
+            "message": "disabled"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sample.broken",
+      "name": "Broken Sample",
+      "version": "0.0.1",
+      "enabled": false,
+      "loaded": false,
+      "fail_on_toggle": true,
+      "health": {
+        "status": "failing",
+        "checks": [
+          {
+            "id": "load",
+            "status": "failing",
+            "message": "fixture: always fails"
+          }
+        ]
+      }
+    }
+  ]
+}

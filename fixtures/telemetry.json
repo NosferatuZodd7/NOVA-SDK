@@ -1,0 +1,32 @@
+{
+  "metrics": [
+    {
+      "id": "cpu.temperature",
+      "value": 61.5,
+      "unit": "celsius",
+      "quality": "estimated",
+      "source": "mock"
+    },
+    {
+      "id": "cpu.load",
+      "value": 0.27,
+      "unit": "ratio",
+      "quality": "measured",
+      "source": "mock"
+    },
+    {
+      "id": "memory.used",
+      "value": 3221225472,
+      "unit": "bytes",
+      "quality": "measured",
+      "source": "mock"
+    },
+    {
+      "id": "fan.speed",
+      "value": null,
+      "unit": "rpm",
+      "quality": "unavailable",
+      "source": "mock"
+    }
+  ]
+}

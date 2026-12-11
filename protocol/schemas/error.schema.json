@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.nova-bridge.invalid/v1/error.schema.json",
+  "title": "NOVA error object (PROTOCOL.md section 3)",
+  "type": "object",
+  "required": [
+    "code",
+    "message",
+    "retryable"
+  ],
+  "properties": {
+    "code": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z_]*$",
+      "description": "One of the stable codes; newer minors may add codes, so receivers accept unknown ones.",
+      "examples": [
+        "INVALID_REQUEST",
+        "UNSUPPORTED_VERSION",
+        "METHOD_NOT_FOUND",
+        "UNAUTHENTICATED",
+        "PERMISSION_DENIED",
+        "CAPABILITY_UNSUPPORTED",
+        "CAPABILITY_UNAVAILABLE",
+        "NOT_FOUND",
+        "CONFLICT",
+        "RATE_LIMITED",
+        "PAYLOAD_TOO_LARGE",
+        "DEADLINE_EXCEEDED",
+        "BACKEND_ERROR",
+        "INTERNAL",
+        "REPLAY_DETECTED"
+      ]
+    },
+    "message": {
+      "type": "string"
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "details": {
+      "type": "object"
+    }
+  }
+}
