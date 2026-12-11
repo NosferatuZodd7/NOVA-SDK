@@ -17,7 +17,7 @@ What is in this repository:
 | `protocol/schemas/` | | JSON Schemas (draft 2020-12) of the wire messages. |
 | `conformance/` | `nova-conformance` | CLI that checks any Bridge against PROTOCOL.md, one PASS/FAIL/SKIP line per check. |
 
-Status: **0.1.0, unreleased**. Everything here is tested against the mock
+Status: **0.1.1, unreleased**. Everything here is tested against the mock
 Bridge only. Nothing has been validated on console hardware.
 
 ## Build

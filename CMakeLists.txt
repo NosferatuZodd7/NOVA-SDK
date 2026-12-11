@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
-project(nova-sdk VERSION 0.1.0 LANGUAGES C CXX)
+project(nova-sdk VERSION 0.1.1 LANGUAGES C CXX)
+
+# The C/C++ headers carry the version too; keep them in step with project().
+file(STRINGS ${PROJECT_SOURCE_DIR}/protocol/include/nova/protocol/version.hpp _nova_version_line REGEX "NOVA_SDK_VERSION_STRING")
+if(NOT _nova_version_line MATCHES "\"${PROJECT_VERSION}\"")
+  message(FATAL_ERROR "version.hpp does not say ${PROJECT_VERSION}")
+endif()
 
 # PROJECT_IS_TOP_LEVEL exists from CMake 3.21 on.
 if(CMAKE_VERSION VERSION_LESS 3.21)

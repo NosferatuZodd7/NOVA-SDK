@@ -98,7 +98,7 @@ typedef struct nova_connect_options {
 NOVA_C_API void nova_connect_options_init(nova_connect_options_t* options);
 
 NOVA_C_API uint32_t nova_abi_version(void);
-/* SDK version, e.g. "0.1.0". Static string. */
+/* SDK version, e.g. "0.1.1". Static string. */
 NOVA_C_API const char* nova_sdk_version(void);
 /* "OK", "PERMISSION_DENIED", ... Static string. */
 NOVA_C_API const char* nova_status_string(nova_status_t status);
