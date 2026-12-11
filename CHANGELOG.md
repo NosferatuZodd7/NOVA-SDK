@@ -21,6 +21,10 @@ All notable changes to this project are documented here. The format follows
 - JSON Schemas (draft 2020-12) and a contract test validating recorded traffic.
 - `nova-conformance`: CLI that checks a Bridge against PROTOCOL.md (text or
   JSON report, non-zero exit on failure), run by ctest against the mock Bridge.
+  `--revoke-self` revokes the test device at the end when the console granted
+  `ADMIN_OPERATIONS`, and skips with a reason otherwise.
+- Mock Bridge: `--with-unavailable-sample` / `unavailable_sample` (off by
+  default) reports one unsupported and one unavailable capability.
 - Unit, integration (in-process and loopback TCP) and C ABI tests; CI workflow.
 
 ### Protocol document

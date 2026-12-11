@@ -215,8 +215,9 @@ public:
         transport_and_hello();
         version_and_errors();
         auto creds = pairing();
+        std::unique_ptr<Session> s;
         if (creds) {
-            auto s = login_checks(*creds);
+            s = login_checks(*creds);
             if (s) {
                 integrity(*creds);
                 capabilities_and_scopes(*s, *creds);
@@ -229,7 +230,8 @@ public:
                                    "jobs.lifecycle", "events.subscribe"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
-        if (o_.limits) limits(creds);
+        if (o_.limits) limits(creds, s.get());  // runs revoke_self before its failed-auth checks
+        else if (creds) revoke_self(s.get(), *creds);
         global_checks();
         return results_;
     }
@@ -475,6 +477,8 @@ private:
         auto s = open();
         if (!s) return std::nullopt;
         auto requested = proto::default_scopes(proto::ClientKind::Desktop);
+        // auth.devices.revoke needs ADMIN_OPERATIONS, which only the console can approve (PROTOCOL.md 4.1).
+        if (o_.revoke_self) requested = requested.unite(proto::ScopeSet{proto::Scope::AdminOperations});
         std::string cn = proto::generate_nonce();
         auto r = call(*s, "auth.pair.begin",
                       {{"client_name", "nova-conformance"}, {"client_kind", "desktop"},
@@ -822,7 +826,7 @@ private:
                std::to_string(job_events) + " job.* events after unsubscribe (" + r3.describe() + ")");
     }
 
-    void limits(const std::optional<Credentials>& creds) {
+    void limits(const std::optional<Credentials>& creds, Session* main) {
         if (fatal_) return;
         const std::string hdr = R"({"protocol":"nova.bridge","version":"1.0","method":"system.getInfo",)";
         // Frame size: just under the limit is accepted, just over is refused.
@@ -888,7 +892,7 @@ private:
                    std::to_string(limited) + " of 60 rate limited");
         }
         // Failed auth attempts: 5 per minute per address (auth.login and auth.pair.complete), then RATE_LIMITED
-        // with retry_after_ms. Run last: they block pairing and logins for a minute. Earlier checks made only 2
+        // with retry_after_ms. Run last: they block pairing and logins for a minute. Earlier checks made at most 3
         // failed logins, so the limit is reached within 6 wrong pairing proofs only if those count.
         auto limit_detail = [](const Reply& r, int attempts, const char* what) {
             if (!r.is_error(proto::ErrorCode::RateLimited))
@@ -896,6 +900,8 @@ private:
             if (!r.rate_limited_with_retry_after()) return std::string("RATE_LIMITED without integer details.retry_after_ms");
             return "RATE_LIMITED on attempt " + std::to_string(attempts);
         };
+        // Revoke now, while a re-login can still confirm it; the failed-auth checks work with a revoked device too.
+        if (creds) revoke_self(main, *creds);
         bool pairing_limited = false;
         if (auto s = open()) {
             int attempt = 0;
@@ -931,6 +937,34 @@ private:
                shared_ok ? limit_detail(r, attempt, "further failed logins")
                          : "logins are not limited by failed pairing proofs: " + limit_detail(r, attempt, ""),
                limit_detail(r, attempt, "") + (pairing_limited ? " (limit shared with pairing proofs)" : ""));
+    }
+
+    // Removes the device this run paired, using the session that is still logged in. Runs after every check
+    // that needs the device and before the failed-auth checks, which block new logins for a minute.
+    void revoke_self(Session* s, const Credentials& c) {
+        const std::string id = "auth.revoke_self";
+        if (!o_.revoke_self)
+            return add(id, Status::Skip, "device " + c.device_id + " is left paired; use --revoke-self or revoke it on the console");
+        if (!s || s->conn.closed()) return add(id, Status::Skip, "no logged-in session left to revoke " + c.device_id);
+        if (!c.granted.has(proto::Scope::AdminOperations))
+            return add(id, Status::Skip, "ADMIN_OPERATIONS not granted at pairing; revoke " + c.device_id + " on the console");
+        auto r = call(*s, "auth.devices.revoke", {{"device_id", c.device_id}});
+        if (r.is_error(proto::ErrorCode::PermissionDenied) || r.is_error(proto::ErrorCode::CapabilityUnsupported) ||
+            r.is_error(proto::ErrorCode::CapabilityUnavailable))
+            return add(id, Status::Skip, r.describe() + "; revoke " + c.device_id + " on the console");
+        // PROTOCOL.md does not fix whether the answer comes before the close, so a close instead of an answer is
+        // accepted; the re-login below then shows whether the device was really revoked.
+        std::string note = r.kind == Reply::Closed ? " (" + r.describe() + " before the answer)" : "";
+        if (!r.ok() && r.kind != Reply::Closed) return add(id, Status::Fail, r.describe());
+        if (r.ok() && wait_for(*s, std::string("never"), ms(2000)).kind != Reply::Closed)
+            return add(id, Status::Fail, "this device's connection stayed open (PROTOCOL.md 4.3: revocation closes them)");
+        Reply l;
+        auto t = open();
+        if (t && do_login(*t, c, &l)) return add(id, Status::Fail, "the device can still log in after revocation" + note);
+        if (l.is_error(proto::ErrorCode::RateLimited))
+            return add(id, Status::Pass, "revoked " + c.device_id + note + "; re-login not checked (rate limited)");
+        expect(id, l.is_error(proto::ErrorCode::Unauthenticated), "login after revocation: " + l.describe() + note,
+               "revoked " + c.device_id + note + "; its login is refused");
     }
 
     void global_checks() {

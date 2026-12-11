@@ -174,6 +174,11 @@ struct MockBridge::Impl {
             throw std::runtime_error("mock bridge: capabilities.json must be {\"capabilities\": [...]}");
         provider_id = caps_fixture.value("provider", "mock");
         for (auto& c : caps_fixture["capabilities"]) {
+            if (cfg.unavailable_sample && (c["id"] == "telemetry.metrics" || c["id"] == "games.library")) {
+                c["supported"] = c["id"] == "games.library";
+                c["available"] = false;
+                c["limitations"] = json::array({"sample state from --with-unavailable-sample"});
+            }
             c["granted"] = false;
             if (!c.contains("provider")) c["provider"] = provider_id;
             if (!proto::capability_from_json(c)) throw std::runtime_error("mock bridge: malformed capability " + c.dump());

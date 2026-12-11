@@ -186,6 +186,11 @@ bridge.set_method_delay("system.getStatus", 500ms);   // deadline tests
 bridge.drop_connections();                             // reconnect tests
 ```
 
+`cfg.unavailable_sample = true` (CLI: `--with-unavailable-sample`, off by
+default) reports `telemetry.metrics` as unsupported and `games.library` as
+unavailable, to exercise `CAPABILITY_UNSUPPORTED` / `CAPABILITY_UNAVAILABLE`
+handling.
+
 Destroy clients before the bridge they are connected to. Result shapes are
 listed in PROTOCOL.md Appendix B. The fixture plugin `sample.broken` makes
 `plugins.setEnabled` jobs fail, to exercise `job.failed`.

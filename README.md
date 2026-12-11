@@ -111,10 +111,14 @@ nova-conformance ws://127.0.0.1:7710/nova/v1 --code 123456 --limits --json
 
 Output is one `PASS|FAIL|SKIP <check>[: reason]` line per check (or a JSON
 report with `--json`); the exit code is 1 if any check fails, 2 on a usage
-error. The tool pairs a new device named `nova-conformance` on the Bridge;
-revoke it afterwards. `conformance/run_with_bridge.py` starts a local Bridge
-executable, passes it the code it prints and runs the tool; ctest uses it
-against the mock Bridge.
+error. The tool pairs a new device named `nova-conformance` on the Bridge.
+With `--revoke-self` it also asks for `ADMIN_OPERATIONS` at pairing (the
+console has to approve it) and revokes that device at the end; if the scope is
+not granted, the check is skipped and you revoke the device on the console.
+`conformance/run_with_bridge.py` starts a local Bridge executable, passes it
+the code it prints and runs the tool; ctest uses it against the mock Bridge
+(`nova-mock-bridge --approve-privileged --with-unavailable-sample`, so the
+revoke and capability-rejection checks run instead of being skipped).
 
 ## Security notes and limitations
 

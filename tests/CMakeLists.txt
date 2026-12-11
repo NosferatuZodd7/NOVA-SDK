@@ -55,13 +55,17 @@ endif()
 if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_FOUND)
   set(_runner ${PROJECT_SOURCE_DIR}/conformance/run_with_bridge.py)
   add_test(NAME conformance.mock
-           COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --limits
-                   -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100)
+           COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance>
+                   -- --limits --revoke-self
+                   -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100
+                      --approve-privileged --with-unavailable-sample)
   # The tool must report failures: a wrong pairing code fails pairing.complete and exits non-zero.
   add_test(NAME conformance.detects_failure
            COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --code 000000
                    -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --pairing-code 123456)
-  set_tests_properties(conformance.mock PROPERTIES TIMEOUT 180)
+  # With these mock flags the capability-rejection and revoke checks must run, not skip.
+  set_tests_properties(conformance.mock PROPERTIES TIMEOUT 180
+                       FAIL_REGULAR_EXPRESSION "SKIP (capabilities\\.|auth\\.revoke_self)")
   set_tests_properties(conformance.detects_failure PROPERTIES TIMEOUT 60
                        PASS_REGULAR_EXPRESSION "FAIL pairing.complete")
 endif()

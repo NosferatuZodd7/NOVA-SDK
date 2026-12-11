@@ -31,6 +31,8 @@ void usage() {
         "  --provision-device KIND  pre-create a tv|desktop device and print its credentials as JSON\n"
         "  --job-step-ms N        job progress interval (default 500)\n"
         "  --no-rate-limits       disable request/login rate limits\n"
+        "  --with-unavailable-sample  report telemetry.metrics as unsupported and games.library as\n"
+        "                         unavailable (to test CAPABILITY_UNSUPPORTED/UNAVAILABLE handling)\n"
         "  --quiet                no log lines\n"
         "This is a development mock. It does not talk to any console.");
 }
@@ -62,6 +64,7 @@ int main(int argc, char** argv) {
             else if (a == "--provision-device") provision = next();
             else if (a == "--job-step-ms") cfg.job_step_interval = std::chrono::milliseconds(std::stol(next()));
             else if (a == "--no-rate-limits") cfg.rate_limits = false;
+            else if (a == "--with-unavailable-sample") cfg.unavailable_sample = true;
             else if (a == "--quiet") quiet = true;
             else if (a == "-h" || a == "--help") { usage(); return 0; }
             else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); usage(); return 2; }

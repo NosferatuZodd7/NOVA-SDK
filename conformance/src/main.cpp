@@ -26,6 +26,8 @@ void usage() {
         "  --limits            also run slow/disruptive limit checks (frame size, pipelining,\n"
         "                      rate limit, failed pairing proofs and logins; the last two block\n"
         "                      pairing and logins from this address for ~1 minute)\n"
+        "  --revoke-self       request ADMIN_OPERATIONS when pairing (the console must approve it) and\n"
+        "                      revoke the test device at the end; skipped if the scope is denied\n"
         "  --json              print a JSON report instead of one line per check\n"
         "  --timeout-ms N      per-request timeout (default 5000)\n"
         "  --job-timeout-ms N  time for a job to finish (default 30000)\n"
@@ -64,6 +66,7 @@ int main(int argc, char** argv) {
             else if (a == "--code-timeout-ms") code_timeout_ms = std::stol(next());
             else if (a == "--limits") o.limits = true;
             else if (a == "--json") as_json = true;
+            else if (a == "--revoke-self") o.revoke_self = true;
             else if (a == "--timeout-ms") o.timeout = std::chrono::milliseconds(std::stol(next()));
             else if (a == "--job-timeout-ms") o.job_timeout = std::chrono::milliseconds(std::stol(next()));
             else if (a == "-h" || a == "--help") { usage(); return 0; }

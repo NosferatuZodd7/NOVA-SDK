@@ -29,6 +29,9 @@ struct MockBridgeConfig {
     std::optional<std::string> pairing_code;
     // Simulates the console user approving MANAGE_PLUGINS / ADMIN_OPERATIONS.
     bool approve_privileged_scopes = false;
+    // Testing aid, off by default: report telemetry.metrics as unsupported and games.library as supported but
+    // unavailable, so clients and nova-conformance can exercise CAPABILITY_UNSUPPORTED / CAPABILITY_UNAVAILABLE.
+    bool unavailable_sample = false;
     std::chrono::milliseconds job_step_interval = 100ms;
     int job_steps = 4;  // progress events per job
     std::chrono::milliseconds session_ttl = 1h;

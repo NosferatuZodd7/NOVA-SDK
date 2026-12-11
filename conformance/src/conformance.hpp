@@ -28,6 +28,7 @@ struct Options {
     // console, or nullopt (pairing-dependent checks are then skipped).
     std::function<std::optional<std::string>()> get_pairing_code;
     bool limits = false;  // slow/disruptive limit checks
+    bool revoke_self = false;  // also request ADMIN_OPERATIONS and revoke the test device at the end
     std::chrono::milliseconds timeout{5000};       // per request
     std::chrono::milliseconds job_timeout{30000};  // job to reach a terminal state
     std::function<void(const CheckResult&)> on_result;  // progress callback
