@@ -29,8 +29,8 @@ TEST_CASE(request_round_trip) {
     r.mac = std::string(64, 'a');
     r.idempotency_key = "k1";
     auto text = encode(r);
-    // Sorted keys: top-level mac precedes params.
-    CHECK(text.find("\"mac\"") < text.find("\"params\""));
+    // PROTOCOL.md 4.3: "mac" is the last member.
+    CHECK(text.size() > 73 && text.substr(text.size() - 73) == R"("mac":")" + std::string(64, 'a') + "\"}");
     auto d = decode_request(text);
     REQUIRE(d);
     CHECK_EQ(d.value->id, "c-42");
@@ -166,8 +166,8 @@ TEST_CASE(error_codes_stable) {
     const char* names[] = {"INVALID_REQUEST", "UNSUPPORTED_VERSION", "METHOD_NOT_FOUND", "UNAUTHENTICATED",
                            "PERMISSION_DENIED", "CAPABILITY_UNSUPPORTED", "CAPABILITY_UNAVAILABLE", "NOT_FOUND",
                            "CONFLICT", "RATE_LIMITED", "PAYLOAD_TOO_LARGE", "DEADLINE_EXCEEDED", "BACKEND_ERROR",
-                           "INTERNAL", "REPLAY_DETECTED"};
-    for (int i = 0; i < 15; ++i) {
+                           "INTERNAL", "REPLAY_DETECTED", "SESSION_EXPIRED"};
+    for (int i = 0; i < 16; ++i) {
         auto c = error_code_from_string(names[i]);
         REQUIRE(c.has_value());
         CHECK_EQ(int(*c), i + 1);
@@ -178,6 +178,7 @@ TEST_CASE(error_codes_stable) {
     CHECK(default_retryable(ErrorCode::CapabilityUnavailable));
     CHECK(default_retryable(ErrorCode::RateLimited));
     CHECK(!default_retryable(ErrorCode::PermissionDenied));
+    CHECK(!default_retryable(ErrorCode::SessionExpired));
 }
 
 TEST_CASE(scopes_and_defaults) {

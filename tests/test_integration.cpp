@@ -547,6 +547,51 @@ TEST_CASE(raw_invalid_messages_and_limits) {
     else CHECK(resp.find("PAYLOAD_TOO_LARGE") != std::string::npos);
 }
 
+TEST_CASE(session_expiry_raw) {
+    // PROTOCOL.md 4.3: after expiry a signed request gets SESSION_EXPIRED; the next message closes the connection.
+    auto cfg = Env::config();
+    cfg.session_ttl = 200ms;
+    Env env(cfg);
+    auto creds = env.desktop();
+    auto t = env.raw_transport();
+    REQUIRE(t);
+    auto hello = proto::decode_server_message(receive_text(*t));
+    REQUIRE(hello);
+    std::string server_nonce = std::get<proto::Event>(*hello.value).payload["server_nonce"];
+    std::string cn = proto::generate_nonce();
+    proto::Request login;
+    login.id = "l";
+    login.method = "auth.login";
+    login.params = {{"device_id", creds.device_id}, {"client_nonce", cn},
+                    {"proof", *proto::login_proof(creds.device_secret, server_nonce, cn)}};
+    REQUIRE(t->send(proto::encode(login)));
+    CHECK(receive_text(*t).find("\"status\":\"success\"") != std::string::npos);
+    auto key = *proto::derive_session_key(creds.device_secret, server_nonce, cn);
+    std::this_thread::sleep_for(300ms);
+    proto::Request r;
+    r.id = "r1";
+    r.method = "system.getStatus";
+    REQUIRE(t->send(proto::sign_request(r, 1, key)));
+    auto resp = receive_text(*t);
+    CHECK(resp.find("SESSION_EXPIRED") != std::string::npos);
+    CHECK(resp.find("\"retryable\":false") != std::string::npos);
+    r.id = "r2";
+    t->send(proto::sign_request(r, 2, key));
+    CHECK(receive_text(*t) == "<closed>");
+}
+
+TEST_CASE(session_expiry_client_logs_in_again) {
+    auto cfg = Env::config();
+    cfg.session_ttl = 500ms;
+    Env env(cfg);
+    Client c;
+    REQUIRE(c.connect(env.options(env.desktop())));
+    std::this_thread::sleep_for(600ms);
+    CHECK(await(c.system().get_status()).code() == ErrorCode::SessionExpired);
+    // The client drops the expired connection, reconnects and logs in with its stored credentials.
+    CHECK(wait_until([&] { return c.state() == ConnectionState::Authenticated && bool(await(c.system().get_status())); }));
+}
+
 TEST_CASE(rate_limit) {
     Env env;
     auto t = env.raw_transport();

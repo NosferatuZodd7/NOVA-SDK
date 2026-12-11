@@ -19,7 +19,7 @@ using nlohmann::json;
 
 namespace {
 struct CodeName { ErrorCode code; std::string_view name; bool retryable; };
-constexpr std::array<CodeName, 19> kCodes = {{
+constexpr std::array<CodeName, 20> kCodes = {{
     {ErrorCode::InvalidRequest, "INVALID_REQUEST", false},
     {ErrorCode::UnsupportedVersion, "UNSUPPORTED_VERSION", false},
     {ErrorCode::MethodNotFound, "METHOD_NOT_FOUND", false},
@@ -35,6 +35,7 @@ constexpr std::array<CodeName, 19> kCodes = {{
     {ErrorCode::BackendError, "BACKEND_ERROR", true},
     {ErrorCode::Internal, "INTERNAL", false},
     {ErrorCode::ReplayDetected, "REPLAY_DETECTED", false},
+    {ErrorCode::SessionExpired, "SESSION_EXPIRED", false},
     {ErrorCode::TransportError, "TRANSPORT_ERROR", true},
     {ErrorCode::Cancelled, "CANCELLED", false},
     {ErrorCode::ProtocolError, "PROTOCOL_ERROR", false},
@@ -48,7 +49,7 @@ std::string_view to_string(ErrorCode code) {
     return "UNKNOWN";
 }
 
-bool is_wire_code(ErrorCode code) { return int(code) >= 1 && int(code) <= 15; }
+bool is_wire_code(ErrorCode code) { return int(code) >= 1 && int(code) <= 16; }
 
 std::optional<ErrorCode> error_code_from_string(std::string_view s) {
     for (const auto& c : kCodes)
@@ -345,7 +346,7 @@ const MethodInfo* find_method(std::string_view name) {
 const std::vector<std::string_view>& all_event_names() {
     static const std::vector<std::string_view> names = {
         "hello", "device.connected", "device.disconnected", "game.launching", "game.started", "game.exited",
-        "plugin.loaded", "plugin.failed", "session.started", "session.ended", "session.reconnecting",
+        "plugin.loaded", "plugin.failed", "session.started", "session.ended",
         "storage.changed", "system.warning", "system.health_changed", "job.started", "job.progress",
         "job.completed", "job.failed", "job.cancelled", "update.completed"};
     return names;

@@ -27,6 +27,7 @@ enum class ErrorCode : int {
     BackendError = 13,
     Internal = 14,
     ReplayDetected = 15,
+    SessionExpired = 16,
     // SDK-local codes: produced by the client library, never sent on the wire.
     TransportError = 100,  // could not connect, or connection lost
     Cancelled = 101,       // request abandoned because the client disconnected

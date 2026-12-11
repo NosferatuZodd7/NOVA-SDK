@@ -23,8 +23,10 @@ if (!r) {
 for (const auto& g : r->items) { /* ... */ }
 ```
 
-`value()` on an error throws `nova::BadResultAccess`. Error codes 1..15 are the
-wire codes of PROTOCOL.md §3. SDK-local codes: `TransportError` (connect
+`value()` on an error throws `nova::BadResultAccess`. Error codes 1..16 are the
+wire codes of PROTOCOL.md §3. `DeadlineExceeded` means the outcome is unknown:
+the request may have taken effect (PROTOCOL.md §2), so re-query before retrying
+a call that is not idempotent. SDK-local codes: `TransportError` (connect
 failed / connection lost / not connected), `Cancelled` (client disconnected
 with the request pending), `ProtocolError` (malformed server message),
 `Unknown` (a wire code newer than this SDK).
@@ -123,7 +125,9 @@ After a successful `connect()`, a lost connection fails pending requests with
 backoff (`initial_delay` × `multiplier`ⁿ, capped at `max_delay`, scaled by a
 random factor in `[1 - jitter, 1]`). `disconnect()` cancels the wait
 immediately. If login is rejected with `UNAUTHENTICATED` (device revoked) or
-`max_attempts` is reached, the client goes to `Disconnected`.
+`max_attempts` is reached, the client goes to `Disconnected`. When the session
+expires, the request that discovers it fails with `SESSION_EXPIRED`; the client
+then drops the connection and reconnects and logs in the same way.
 
 ### Transports
 

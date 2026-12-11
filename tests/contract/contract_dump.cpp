@@ -75,6 +75,10 @@ int main(int argc, char** argv) {
         return 2;
     }
     g_out.open(argv[2]);
+    // validate.py checks that params.schema.json covers exactly these methods.
+    json methods = json::array();
+    for (const auto& m : protocol::all_methods()) methods.push_back(std::string(m.name));
+    emit("method-list", methods);
     mock::MockBridgeConfig cfg;
     cfg.fixtures_dir = argv[1];
     cfg.pairing_code = "123123";

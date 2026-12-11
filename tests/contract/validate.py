@@ -28,15 +28,25 @@ def main() -> int:
     registry = Registry().with_resources(resources)
 
     counts, failures = {}, 0
+    params_defs = by_name["params"]["$defs"]
     for lineno, line in enumerate(pathlib.Path(sys.argv[2]).read_text().splitlines(), 1):
         entry = json.loads(line)
         name = entry["schema"]
-        validator = jsonschema.Draft202012Validator(by_name[name], registry=registry)
-        errors = list(validator.iter_errors(entry["message"]))
-        counts[name] = counts.get(name, 0) + 1
-        for err in errors:
-            failures += 1
-            print(f"line {lineno} ({name}): {err.message} at {list(err.absolute_path)}", file=sys.stderr)
+        if name == "method-list":  # every method of the SDK's table has a params schema, and nothing else
+            methods = set(entry["message"])
+            schema_methods = {k for k in params_defs if "." in k}
+            for m in sorted(methods ^ schema_methods):
+                failures += 1
+                print(f"params.schema.json and the method table differ on: {m}", file=sys.stderr)
+            continue
+        # Requests are also checked against their method's params schema.
+        names = [name, "params"] if name == "request" else [name]
+        for schema_name in names:
+            validator = jsonschema.Draft202012Validator(by_name[schema_name], registry=registry)
+            counts[schema_name] = counts.get(schema_name, 0) + 1
+            for err in validator.iter_errors(entry["message"]):
+                failures += 1
+                print(f"line {lineno} ({schema_name}): {err.message} at {list(err.absolute_path)}", file=sys.stderr)
 
     # Negative samples: each must be rejected, proving the schemas are not vacuous.
     bad = [
@@ -50,6 +60,10 @@ def main() -> int:
                        "source": "nova", "payload": {"server_nonce": "short"}}),
         ("job", {"job_id": "j", "kind": "k", "state": "failed", "progress": 0.5, "phase": "p",
                  "created_at": "t", "updated_at": "t"}),
+        ("params", {"method": "jobs.get", "params": {}}),
+        ("params", {"method": "auth.login", "params": {"device_id": "d", "client_nonce": "00", "proof": "0" * 64}}),
+        ("params", {"method": "events.subscribe", "params": {"events": ["Job.*"]}}),
+        ("params", {"method": "games.getLibrary", "params": {"limit": 201}}),
         ("capability-manifest", {"capabilities": [{"id": "x", "supported": False, "available": True,
                                  "permission_required": "READ_EVERYTHING", "granted": False, "provider": "p",
                                  "platforms": [], "limitations": [], "version": "1.0"}]}),
@@ -59,7 +73,7 @@ def main() -> int:
             print(f"negative sample unexpectedly valid for {name}: {msg}", file=sys.stderr)
             failures += 1
 
-    required = {"handshake", "request", "response", "event", "capability-manifest", "job"}
+    required = {"handshake", "request", "params", "response", "event", "capability-manifest", "job"}
     missing = required - counts.keys()
     if missing:
         print(f"no samples recorded for: {sorted(missing)}", file=sys.stderr)

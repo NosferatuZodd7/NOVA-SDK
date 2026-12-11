@@ -28,7 +28,8 @@
         "DEADLINE_EXCEEDED",
         "BACKEND_ERROR",
         "INTERNAL",
-        "REPLAY_DETECTED"
+        "REPLAY_DETECTED",
+        "SESSION_EXPIRED"
       ]
     },
     "message": {

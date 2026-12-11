@@ -4,8 +4,12 @@ Status: **draft contract, v1.0**. This file is the single source of truth for th
 wire format shared by NOVA-SDK (clients) and NOVA-HEN (the Bridge server).
 OrbisLink and OrbisLinkTV link here instead of copying it.
 
-JSON Schemas for every message live in `protocol/schemas/` and are normative
-where this prose and a schema disagree.
+JSON Schemas (draft 2020-12) live in `protocol/schemas/`: `request`,
+`params` (the params of every method in §6), `response`, `error`, `event`,
+`handshake` (the `hello` event), `capability-manifest` and `job`. They are
+normative where this prose and a schema disagree. Other result shapes are in
+Appendix B. Appendix A has test vectors for every hash a client computes, so a
+client that does not use NOVA-SDK can check itself.
 
 ## 1. Transport
 
@@ -21,11 +25,19 @@ where this prose and a schema disagree.
   therefore provides authentication, integrity and replay protection (§4), but
   **not confidentiality**: anyone on the LAN can read traffic, and a passive
   observer of the *pairing exchange* can learn the device secret. Pair only on a
-  trusted network. TLS or an ECDH pairing exchange is planned for v1.1.
-- Limits: frame ≤ 256 KiB (server closes with 1009 above it), ≤ 64 requests in
-  flight per connection (a request above that is answered with `RATE_LIMITED`,
-  retryable, with `retry_after_ms`, and is not executed), list results
-  paginated (`limit` ≤ 200, `cursor`).
+  trusted network. TLS is deferred to a later protocol version (§4.4).
+- Message size: a WebSocket message (one frame, or fragments that add up) of
+  more than 256 KiB is refused by the WebSocket layer: the server closes the
+  connection with status 1009 as soon as a frame header declares a length over
+  the limit (or the fragments exceed it), without answering. A server may send
+  a `PAYLOAD_TOO_LARGE` error with `"id":null` just before closing; clients must
+  not rely on it. `PAYLOAD_TOO_LARGE` as an ordinary error response (connection
+  stays open) is only used where a complete message over 256 KiB reaches the
+  request layer without WebSocket framing (e.g. an in-process transport). A
+  params value over its schema limit is `INVALID_REQUEST`.
+- At most 64 requests in flight per connection (a request above that is
+  answered with `RATE_LIMITED`, retryable, with `retry_after_ms`, and is not
+  executed); list results are paginated (`limit` ≤ 200, `cursor`).
 
 ## 2. Envelopes
 
@@ -38,8 +50,14 @@ Request (client → server):
  "params":{},"deadline_ms":5000,"seq":7,"mac":"<64 hex>"}
 ```
 - `id`: client-chosen string, unique per connection, ≤ 64 chars.
-- `deadline_ms`: optional, server gives up and answers `DEADLINE_EXCEEDED`.
-- `seq`, `mac`: required after login (§4.3), absent before.
+- `deadline_ms`: optional. It bounds when the response is delivered, not
+  whether the request takes effect: the server answers `DEADLINE_EXCEEDED` when
+  it cannot answer in time, and the request may already have taken effect or may
+  still complete. Clients treat `DEADLINE_EXCEEDED` (and their own timeouts) as
+  **unknown outcome**: re-query state before retrying a call that is not
+  idempotent; retry a job-starting call with the same `idempotency_key` (§7).
+- `seq`, `mac`: required after login (§4.3), absent before. `mac` is the
+  **last** member of the request object (§4.3).
 - `idempotency_key`: optional on methods that start jobs.
 
 Success response:
@@ -70,18 +88,19 @@ Event (server → client):
 | `INVALID_REQUEST` | malformed JSON / envelope / params fail schema | no |
 | `UNSUPPORTED_VERSION` | protocol major not supported | no |
 | `METHOD_NOT_FOUND` | unknown method | no |
-| `UNAUTHENTICATED` | not logged in, bad proof, expired or revoked | no |
+| `UNAUTHENTICATED` | not logged in, bad proof, unknown or revoked device | no |
 | `PERMISSION_DENIED` | session lacks the method's scope | no |
 | `CAPABILITY_UNSUPPORTED` | provider does not implement the capability | no |
 | `CAPABILITY_UNAVAILABLE` | implemented but not usable right now | yes |
 | `NOT_FOUND` | target object does not exist | no |
 | `CONFLICT` | state conflict (e.g. job already finished) | no |
 | `RATE_LIMITED` | too many requests; `details.retry_after_ms` | yes |
-| `PAYLOAD_TOO_LARGE` | message over the limit | no |
-| `DEADLINE_EXCEEDED` | deadline passed | yes |
+| `PAYLOAD_TOO_LARGE` | message over 256 KiB without WebSocket framing (§1) | no |
+| `DEADLINE_EXCEEDED` | deadline passed; outcome unknown (§2) | yes |
 | `BACKEND_ERROR` | provider/platform failure | yes |
 | `INTERNAL` | bug in the Bridge | no |
 | `REPLAY_DETECTED` | `seq` not increasing or bad `mac` | no |
+| `SESSION_EXPIRED` | the session's lifetime is over; log in again (§4.3) | no |
 
 ## 4. Security
 
@@ -127,25 +146,36 @@ Default grant by `client_kind`:
   (Clarification: `capabilities` here is the array of Capability objects, i.e.
   the same array as `system.getCapabilities().capabilities`.)
 - `session_key = HMAC-SHA256(device_secret, "nova-session|" + server_nonce + "|" + client_nonce)`.
-- Byte conventions (clarification): every HMAC message is the UTF-8 bytes of the
-  string shown. When `device_secret` is used as an HMAC key, the key is the
-  **32 raw bytes** decoded from its 64-hex form (not the ASCII hex text). The
-  pairing code key is the 6 ASCII digits. `session_key` is the raw 32-byte HMAC
-  output and is used as raw key bytes. Every `hex(...)` is lowercase. Test
-  vectors are in Appendix A.
+- Byte conventions: every HMAC message is the UTF-8 bytes of the string shown.
+  `device_secret` is a 64-character lowercase hex string; wherever it is an HMAC
+  key, the key is the **32 bytes it decodes to**, never its 64 ASCII
+  characters. The pairing-code key is the 6 ASCII digits. `session_key` is the
+  raw 32-byte HMAC output and is used as raw key bytes. Every `hex(...)` is
+  lowercase. Appendix A gives the expected values, including the wrong value a
+  client gets if it uses the ASCII hex as the key.
 - Every later request carries `seq` (an integer, start 1, strictly greater
-  than the previous request's `seq` on the same connection; gaps are allowed) and
-  `mac`. To compute `mac`: serialize the request with `"mac":""`, compute
-  `hex(HMAC-SHA256(session_key, text))`, then replace the first occurrence of
-  `"mac":""` with `"mac":"<hex>"`. The server reverses this on the raw text
-  (replace the first `"mac":"<64 hex>"` with `"mac":""`) and verifies.
-  The text must be compact around the `mac` member (no whitespace inside
-  `"mac":""`). The receiver also checks that the hex it replaced equals the
-  parsed top-level `mac` value, so a nested `"mac"` key that happens to come
-  first makes verification fail instead of being ambiguous; senders should
-  therefore emit the top-level `mac` member before `params` (sorted keys do this).
+  than the previous request's `seq` on the same connection; gaps are allowed)
+  and `mac`. Canonical form: `mac` is the **last member of the top-level
+  object**, written compactly, and nothing follows the closing brace, so the
+  request text ends with `"mac":"<64 hex>"}`. The order and spacing of the
+  other members are free (the MAC covers the exact bytes sent).
+  - Sender: serialize the request without `mac`, remove the final `}`, append
+    `,"mac":""}`; `mac = hex(HMAC-SHA256(session_key, text))`; send the same
+    text with the 64 hex digits inserted between the last two quotes.
+  - Receiver: the received text must end with `"mac":"<64 lowercase hex>"}`
+    and those digits must equal the parsed top-level `mac`; remove the 64
+    digits (the text then ends with `"mac":""}`), compute the HMAC over it and
+    compare in constant time.
+  - A `"mac"` member nested inside `params` is ordinary data and plays no role
+    (Appendix A has a vector). A request whose `mac` is not last fails.
   A bad mac or non-increasing seq → `REPLAY_DETECTED` and the connection closes.
-- Sessions last 1 h; revocation closes all of that device's connections.
+- Session expiry: a session lasts `session_expires_in_ms` from login (1 h).
+  The first correctly signed request after that is not executed and gets
+  `SESSION_EXPIRED` (not retryable). The session is over: the server closes the
+  connection when the next message arrives on it, and may stop delivering events
+  once the session has expired. Clients reconnect and log in again (NOVA-SDK
+  does this automatically when it has the device credentials).
+- Revocation closes all of that device's connections (§4.2).
 - Pre-login only `auth.pair.begin`, `auth.pair.complete`, `auth.login` and
   `system.getInfo` (reduced: no firmware/provider details) are allowed.
 - Rate limits: 20 requests/s per connection (burst 40); 5 failed
@@ -153,6 +183,21 @@ Default grant by `client_kind`:
   proof for a live pairing) per minute per remote address; further attempts get `RATE_LIMITED`
   with `retry_after_ms`.
 - Secrets, proofs, codes and macs are never logged.
+
+### 4.4 Known limitations of v1 (security)
+- **L1: no confidentiality, pairing exposed to offline brute force.** v1 has
+  no TLS. Anyone who captures the pairing exchange reads `device_secret` from
+  the `auth.pair.complete` response, and can recover the 6-digit code from the
+  `proof` by trying all 10^6 codes offline in well under a second. With the
+  secret an attacker can log in as that device until it is revoked.
+- What v1 does about it: it assumes a **trusted LAN**; the Bridge binds to
+  `127.0.0.1` unless LAN access is enabled in the NOVA configuration (§1);
+  online guessing is limited (3 wrong proofs cancel a pairing, which also
+  expires after 120 s; 5 failed authentication attempts per minute per address,
+  §4.3); pairing needs the code shown on the console; devices can be revoked
+  (§4.2).
+- TLS (or an authenticated key exchange for pairing) is deferred to a later
+  protocol version. It is not part of v1.
 
 ## 5. Capabilities
 
@@ -188,7 +233,7 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | `diagnostics.getHealth` / `diagnostics.getLogs {cursor?, limit?, level?}` | `READ_DIAGNOSTICS` | `diagnostics` | redacted |
 | `diagnostics.getReport` | `READ_DIAGNOSTICS` | `diagnostics` | returns job |
 | `notifications.list` / `notifications.acknowledge {id}` | `READ_SYSTEM` | `notifications` | |
-| `events.subscribe {events:[pattern]}` / `events.unsubscribe` | `READ_SYSTEM` | `events` | patterns `job.*`, `system.*`, exact names |
+| `events.subscribe {events:[pattern]}` / `events.unsubscribe {events?:[pattern]}` | `READ_SYSTEM` | `events` | §8 |
 | `jobs.get {job_id}` / `jobs.list` | `READ_SYSTEM` | `jobs` | |
 | `jobs.cancel {job_id}` | `MANAGE_JOBS` | `jobs` | |
 
@@ -207,10 +252,29 @@ object as payload with `correlation_id = job_id`. A repeated
 
 `hello`, `device.connected`, `device.disconnected`, `game.launching`,
 `game.started`, `game.exited`, `plugin.loaded`, `plugin.failed`,
-`session.started`, `session.ended`, `session.reconnecting`, `storage.changed`,
+`session.started`, `session.ended`, `storage.changed`,
 `system.warning`, `system.health_changed`, `job.*`, `update.completed`.
 A provider only emits the events it can observe; the capability manifest lists
 event support as capability `events.<name>`.
+
+- `session.started` `{session_id, device_id}`: a device logged in on some
+  connection (a Bridge session, as listed by `sessions.list`, began).
+- `session.ended` `{session_id, device_id}`: that session ended because its
+  connection closed, it expired (§4.3) or the device was revoked.
+- Client-side states such as "reconnecting" are not events: the Bridge cannot
+  observe them. (`session.reconnecting` was listed in drafts and is not part of
+  v1.)
+
+Subscriptions belong to the connection and end with it; there are no
+subscription ids in v1. A pattern is an exact event name, `prefix.*` (matches
+`prefix.x` and deeper) or `*` (schema `params`, `event_pattern`).
+- `events.subscribe {events: [pattern] (1..32)}` adds the patterns to the
+  connection's set → `{subscribed: [every pattern now in the set]}`.
+- `events.unsubscribe {events?: [pattern] (1..32)}` removes exactly those
+  patterns (patterns not in the set are ignored); without `events` it removes
+  all → `{subscribed: [remaining patterns]}`.
+- Only events published after the subscribe response are delivered; after a
+  reconnect, subscribe again.
 
 ## 9. Versioning
 
@@ -235,13 +299,24 @@ All values are lowercase hex; strings are UTF-8. They are checked by
 | login `proof` | `f8d7a9a99390edf55f8f28be11a747cb6ae9a42ee47bcb6aab42294daa519a9e` |
 | `session_key` | `efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a` |
 
-Signed request with that session key (`seq` 1). Text that is MACed:
+HMAC key check: the login `proof` above is
+`HMAC-SHA256(key = the 32 bytes of device_secret, msg = "nova-login|0f0e0d0c0b0a09080706050403020100|000102030405060708090a0b0c0d0e0f")`.
+A client that wrongly uses the 64 ASCII characters of `device_secret` as the
+key gets `a7787786f2156f1c19390bc4042ca20b132c1432d50700816025d7571a1b6210`
+instead.
+
+Signed request with that session key (`seq` 1). Text that is MACed (`mac`
+last, empty):
 ```
-{"id":"c-1","mac":"","method":"system.getInfo","params":{},"protocol":"nova.bridge","seq":1,"version":"1.0"}
+{"id":"c-1","method":"system.getInfo","params":{},"protocol":"nova.bridge","seq":1,"version":"1.0","mac":""}
 ```
 Wire text:
 ```
-{"id":"c-1","mac":"22c5c71595a59c7a79d0ad81c9824fc37d5604730cb047c16e9d90846140d90b","method":"system.getInfo","params":{},"protocol":"nova.bridge","seq":1,"version":"1.0"}
+{"id":"c-1","method":"system.getInfo","params":{},"protocol":"nova.bridge","seq":1,"version":"1.0","mac":"aa70ea742b2edd983baf27de1dbd067df4ba9e1d3fb99fbe4176d3a96d798580"}
+```
+A nested `"mac"` in params is ordinary data (`seq` 2); this wire text verifies:
+```
+{"id":"c-2","method":"system.getStatus","params":{"note":{"mac":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},"protocol":"nova.bridge","seq":2,"version":"1.0","mac":"571243fabc9e7f7ec6511d2aefde99607cdc947e77203fd1f6643dd699690691"}
 ```
 
 ## Appendix B. Result shapes (informative)
@@ -270,5 +345,5 @@ opaque to clients.
 | `profiles.get` | one profile; `profiles.apply` / `profiles.reset` → `{active_profile: id\|null}` |
 | `diagnostics.getHealth` | health object; `diagnostics.getLogs` → page of `{ts, level, message, source}` (`level` filter is a minimum: debug < info < warn < error) |
 | `notifications.list` | `{notifications: [{id, ts, level, title, message, acknowledged}]}`; `acknowledge` → `{id, acknowledged: true}` |
-| `events.subscribe` / `events.unsubscribe` | `{subscribed: [pattern]}`; `unsubscribe` without `events` removes all |
+| `events.subscribe` / `events.unsubscribe` | `{subscribed: [pattern]}`: the connection's patterns after the call (§8) |
 | `jobs.get` / `jobs.cancel` | Job; `jobs.list` → `{jobs: [Job]}` |

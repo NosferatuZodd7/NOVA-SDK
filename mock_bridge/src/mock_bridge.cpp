@@ -104,6 +104,7 @@ struct MockBridge::Impl {
         Peer peer;
         std::string server_nonce;
         bool authed = false;
+        bool expired = false;  // SESSION_EXPIRED was sent; the next message closes the connection
         bool login_done = false;
         std::string device_id;
         ScopeSet scopes;
@@ -255,14 +256,12 @@ struct MockBridge::Impl {
         auto it = conns.find(id);
         if (it == conns.end()) return;
         auto peer = it->second.peer;
-        bool authed = it->second.authed;
+        bool authed = it->second.authed, expired = it->second.expired;
         std::string dev = it->second.device_id, sid = it->second.session_id;
         conns.erase(it);
         peer.close();
-        if (authed) {
-            broadcast("session.ended", {{"session_id", sid}, {"device_id", dev}});
-            broadcast("device.disconnected", {{"device_id", dev}});
-        }
+        if (authed) broadcast("session.ended", {{"session_id", sid}, {"device_id", dev}});
+        if (authed || expired) broadcast("device.disconnected", {{"device_id", dev}});
     }
 
     // ---------------------------------------------------------------- capabilities
@@ -653,6 +652,7 @@ struct MockBridge::Impl {
         auto it = conns.find(cid);
         if (it == conns.end()) return;
         Conn& c = it->second;
+        if (c.expired) return close_conn(cid);  // PROTOCOL.md 4.3: the message after SESSION_EXPIRED closes
         if (!rate_ok(c)) {
             auto d = proto::decode_request(text);
             respond(c, proto::Response::failure(d.id, ErrorInfo::make(ErrorCode::RateLimited, "rate limit exceeded",
@@ -678,9 +678,9 @@ struct MockBridge::Impl {
             c.last_seq = *req.seq;
             if (Clock::now() >= c.session_expiry) {
                 c.authed = false;
-                fail(ErrorCode::Unauthenticated, "session expired");
-                close_conn(cid);
-                return;
+                c.expired = true;
+                broadcast("session.ended", {{"session_id", c.session_id}, {"device_id", c.device_id}});
+                return fail(ErrorCode::SessionExpired, "session expired");
             }
         }
         const proto::MethodInfo* mi = proto::find_method(req.method);

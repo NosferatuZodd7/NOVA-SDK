@@ -274,29 +274,31 @@ struct Client::Impl {
         if (!all.empty()) send("events.subscribe", json{{"events", all}}, {}, false, [](Result<json>) {});
     }
 
-    void handle(const std::string& text) {
+    // Returns true when the session has expired (the caller then reconnects and logs in again).
+    bool handle(const std::string& text) {
         auto msg = proto::decode_server_message(text);
-        if (!msg) return;  // shortcut: malformed server messages are dropped silently, no logging hook yet
+        if (!msg) return false;  // shortcut: malformed server messages are dropped silently, no logging hook yet
         if (auto* r = std::get_if<proto::Response>(&*msg.value)) {
-            if (!r->id) return;
+            bool expired = !r->ok && r->error.code == ErrorCode::SessionExpired;
+            if (!r->id) return expired;
             Completion done;
             {
                 std::lock_guard<std::mutex> lock(mu);
                 auto it = pending.find(*r->id);
-                if (it == pending.end()) return;  // late response after a local deadline
+                if (it == pending.end()) return expired;  // late response after a local deadline
                 done = std::move(it->second.done);
                 pending.erase(it);
             }
             if (r->ok) done(std::move(r->result));
             else done(std::move(r->error));
-            return;
+            return expired;
         }
         auto& ev = std::get<proto::Event>(*msg.value);
-        if (ev.event == "hello") return;
+        if (ev.event == "hello") return false;
         std::vector<EventHandler> handlers;
         {
             std::lock_guard<std::mutex> lock(mu);
-            if (recent_set.count(ev.event_id)) return;
+            if (recent_set.count(ev.event_id)) return false;
             recent_set.insert(ev.event_id);
             recent_ids.push_back(ev.event_id);
             if (recent_ids.size() > kDedupWindow) {
@@ -310,9 +312,10 @@ struct Client::Impl {
                         break;
                     }
         }
-        if (handlers.empty()) return;
+        if (handlers.empty()) return false;
         EventMessage em{ev.event, ev.event_id, ev.ts, ev.seq, ev.source, ev.correlation_id, std::move(ev.payload)};
         for (auto& h : handlers) h(em);
+        return false;
     }
 
     void sweep_deadlines() {
@@ -349,8 +352,9 @@ struct Client::Impl {
             }
             std::string text;
             auto st = t->receive(text, kPollInterval);
-            if (st == ITransport::RecvStatus::Message) handle(text);
-            else if (st == ITransport::RecvStatus::Closed) connection_lost(t);
+            if (st == ITransport::RecvStatus::Message) {
+                if (handle(text)) connection_lost(t);  // SESSION_EXPIRED: reconnect and log in again
+            } else if (st == ITransport::RecvStatus::Closed) connection_lost(t);
             sweep_deadlines();
         }
     }

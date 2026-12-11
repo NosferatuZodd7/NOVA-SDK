@@ -225,7 +225,8 @@ public:
             }
         } else {
             for (const char* id : {"login.wrong_proof", "login.foreign_nonce", "login.ok", "system.info_full",
-                                   "mac.valid_request", "seq.gap_accepted", "mac.missing", "mac.tampered",
+                                   "mac.valid_request", "seq.gap_accepted", "mac.nested_in_params", "mac.missing",
+                                   "mac.tampered", "mac.not_last",
                                    "seq.replay", "seq.non_increasing", "capabilities.manifest", "scope.denied",
                                    "jobs.lifecycle", "events.subscribe"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
@@ -600,6 +601,9 @@ private:
             s->seq += 5;
             r = send_wait(*s, build(*s, req), "gap");
             expect("seq.gap_accepted", r.ok(), "seq is 'strictly increasing', gaps must be accepted; got " + r.describe());
+            // Only the top-level "mac" (the last member) is signed; a nested "mac" in params is ordinary data.
+            r = call(*s, "system.getStatus", {{"conformance", {{"mac", std::string(64, 'a')}}}});
+            expect("mac.nested_in_params", r.ok(), "signed request with a nested \"mac\" in params rejected: " + r.describe());
         } else {
             add("mac.valid_request", Status::Fail, why);
         }
@@ -636,6 +640,17 @@ private:
             auto pos = t.find("\"id\":\"tampered\"");
             t.replace(pos, 15, "\"id\":\"tampereD\"");
             return t;
+        });
+        // Correct HMAC, but "mac" placed before "params" instead of last: not the canonical form (PROTOCOL.md 4.3).
+        expect_replay("mac.not_last", [&](Session& s) {
+            proto::Request req;
+            req.id = "mac-first";
+            req.method = "system.getStatus";
+            req.seq = ++s.seq;
+            req.mac = std::string();
+            std::string t = proto::to_json(req).dump();  // sorted keys: "mac" comes before "method"
+            std::string mac = proto::to_hex(proto::hmac_sha256(*s.key, t));
+            return t.insert(t.find(R"("mac":"")") + 7, mac);
         });
         std::string replayed;
         expect_replay("seq.replay", [&](Session& s) {

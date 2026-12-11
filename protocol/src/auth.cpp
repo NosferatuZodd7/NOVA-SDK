@@ -38,45 +38,38 @@ std::optional<Digest256> derive_session_key(std::string_view device_secret_hex, 
     return hmac_with_secret(device_secret_hex, msg);
 }
 
+namespace {
+constexpr std::string_view kMacTail = R"("mac":"")";  // + "}" closes the request object
+bool ends_with(std::string_view s, std::string_view tail) {
+    return s.size() >= tail.size() && s.substr(s.size() - tail.size()) == tail;
+}
+}  // namespace
+
 std::optional<std::string> compute_mac(const Digest256& session_key, std::string_view text) {
-    auto pos = text.find(kEmptyMacPlaceholder);
-    if (pos == std::string_view::npos) return std::nullopt;
-    std::string mac = to_hex(hmac_sha256(session_key, text));
-    std::string out;
-    out.reserve(text.size() + 64);
-    out.append(text.substr(0, pos + kEmptyMacPlaceholder.size() - 1));  // up to and including the opening quote
-    out.append(mac);
-    out.append(text.substr(pos + kEmptyMacPlaceholder.size() - 1));
+    if (!ends_with(text, std::string(kMacTail) + "}")) return std::nullopt;
+    std::string out(text.substr(0, text.size() - 2));  // up to and including the opening quote of the value
+    out.append(to_hex(hmac_sha256(session_key, text)));
+    out.append("\"}");
     return out;
 }
 
 bool verify_mac(const Digest256& session_key, std::string_view raw, std::string_view parsed_mac) {
-    constexpr std::string_view prefix = R"("mac":")";
-    // Find the first `"mac":"<64 hex>"`.
-    std::size_t pos = 0;
-    while ((pos = raw.find(prefix, pos)) != std::string_view::npos) {
-        std::size_t hex_start = pos + prefix.size();
-        if (hex_start + 65 <= raw.size() && raw[hex_start + 64] == '"' &&
-            is_lower_hex(raw.substr(hex_start, 64), 64))
-            break;
-        pos = hex_start;
-    }
-    if (pos == std::string_view::npos) return false;
-    std::size_t hex_start = pos + prefix.size();
+    // raw = <prefix>"mac":"<64 hex>"}
+    constexpr std::size_t kTail = 64 + 2;  // hex, closing quote, closing brace
+    if (raw.size() < kMacTail.size() + kTail || raw.substr(raw.size() - 2) != "\"}") return false;
+    std::size_t hex_start = raw.size() - kTail;
+    if (raw.substr(hex_start - (kMacTail.size() - 1), kMacTail.size() - 1) != R"("mac":")") return false;
     std::string_view found = raw.substr(hex_start, 64);
-    if (found != parsed_mac) return false;
-    std::string text;
-    text.reserve(raw.size());
-    text.append(raw.substr(0, hex_start));
-    text.append(raw.substr(hex_start + 64));
-    std::string expected = to_hex(hmac_sha256(session_key, text));
-    return constant_time_equal(expected, found);
+    if (!is_lower_hex(found, 64) || found != parsed_mac) return false;
+    std::string text(raw.substr(0, hex_start));
+    text.append("\"}");
+    return constant_time_equal(to_hex(hmac_sha256(session_key, text)), found);
 }
 
 std::string sign_request(Request req, std::uint64_t seq, const Digest256& session_key) {
     req.seq = seq;
     req.mac = std::string();
-    auto signed_text = compute_mac(session_key, encode(req));
+    auto signed_text = compute_mac(session_key, encode(req));  // encode() puts "mac" last
     if (!signed_text) throw std::logic_error("nova: encoder did not emit mac placeholder");
     return *signed_text;
 }

@@ -56,8 +56,8 @@ struct Event {
     nlohmann::json payload = nlohmann::json::object();
 };
 
-// Encoders produce compact JSON with sorted keys (so the top-level "mac" is
-// emitted before "params", see §4.3).
+// Encoders produce compact JSON with sorted keys, except that a request's "mac"
+// is always the last member (PROTOCOL.md §4.3).
 nlohmann::json to_json(const Request& r);
 nlohmann::json to_json(const Response& r);
 nlohmann::json to_json(const Event& e);

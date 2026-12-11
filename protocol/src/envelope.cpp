@@ -141,7 +141,15 @@ json to_json(const Event& e) {
 // rather than throwing so a bad string can never crash a peer.
 static std::string dump(const json& j) { return j.dump(-1, ' ', false, json::error_handler_t::replace); }
 
-std::string encode(const Request& r) { return dump(to_json(r)); }
+std::string encode(const Request& r) {
+    if (!r.mac) return dump(to_json(r));
+    // PROTOCOL.md 4.3: "mac" is the last member, after the sorted others.
+    Request rest = r;
+    rest.mac.reset();
+    std::string out = dump(to_json(rest));
+    out.pop_back();
+    return out + R"(,"mac":)" + dump(json(*r.mac)) + "}";
+}
 std::string encode(const Response& r) { return dump(to_json(r)); }
 std::string encode(const Event& e) { return dump(to_json(e)); }
 

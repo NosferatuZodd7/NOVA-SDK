@@ -134,11 +134,13 @@ TEST_CASE(mac_vector_and_replay_rules) {
     r.id = "c-1";
     r.method = "system.getInfo";
     std::string wire = sign_request(r, 1, sk);
+    // PROTOCOL.md Appendix A: "mac" is the last member.
     CHECK_EQ(wire,
-             R"({"id":"c-1","mac":"22c5c71595a59c7a79d0ad81c9824fc37d5604730cb047c16e9d90846140d90b","method":"system.getInfo","params":{},"protocol":"nova.bridge","seq":1,"version":"1.0"})");
+             R"({"id":"c-1","method":"system.getInfo","params":{},"protocol":"nova.bridge","seq":1,"version":"1.0","mac":"aa70ea742b2edd983baf27de1dbd067df4ba9e1d3fb99fbe4176d3a96d798580"})");
     auto decoded = decode_request(wire);
     REQUIRE(decoded);
     CHECK(verify_mac(sk, wire, *decoded.value->mac));
+    CHECK_EQ(encode(*decoded.value), wire);  // encode() keeps "mac" last
 
     // Tampering with any byte (here: seq) breaks the mac.
     std::string tampered = wire;
@@ -148,20 +150,47 @@ TEST_CASE(mac_vector_and_replay_rules) {
     Digest256 other = sk;
     other[0] ^= 1;
     CHECK(!verify_mac(other, wire, *decoded.value->mac));
-    // Parsed mac must equal the replaced one.
+    // Parsed mac must equal the signed one.
     CHECK(!verify_mac(sk, wire, std::string(64, '0')));
-    // No mac at all.
+    // No mac at all; trailing whitespace after the object.
     CHECK(!verify_mac(sk, R"({"id":"c-1"})", ""));
-    // compute_mac needs the placeholder.
+    CHECK(!verify_mac(sk, wire + " ", *decoded.value->mac));
+    // compute_mac needs the text to end with "mac":""}.
     CHECK(!compute_mac(sk, R"({"id":"c-1"})").has_value());
+    CHECK(!compute_mac(sk, R"({"mac":"","id":"c-1"})").has_value());
 
-    // A nested "mac" with 64 hex inside params that precedes the top-level mac
-    // makes verification fail (no ambiguity).
-    std::string nested = R"({"params":{"mac":")" + std::string(64, 'a') + R"("},"mac":"")" + "}";
-    auto signed_nested = compute_mac(sk, nested);
-    REQUIRE(signed_nested.has_value());
-    // compute_mac replaced the first *empty* placeholder (the top-level one).
-    auto top = signed_nested->substr(signed_nested->rfind("\"mac\":\"") + 7, 64);
-    CHECK(!verify_mac(sk, *signed_nested, top));
+    // Same HMAC, but "mac" placed first (the pre-0.1.1 layout): not canonical, rejected.
+    std::string mac_first = R"({"id":"c-1","mac":"","method":"system.getInfo","params":{},"protocol":"nova.bridge","seq":1,"version":"1.0"})";
+    std::string mac_first_hex = to_hex(hmac_sha256(sk, mac_first));
+    mac_first.insert(mac_first.find(R"("mac":"")") + 7, mac_first_hex);
+    CHECK(!verify_mac(sk, mac_first, mac_first_hex));
 }
+
+TEST_CASE(mac_nested_in_params_vector) {
+    // PROTOCOL.md Appendix A: a nested "mac" inside params is ordinary data.
+    auto sk = *derive_session_key(kSecret, kServerNonce, kClientNonce);
+    Request r;
+    r.id = "c-2";
+    r.method = "system.getStatus";
+    r.params = {{"note", {{"mac", std::string(64, 'a')}}}};
+    std::string wire = sign_request(r, 2, sk);
+    CHECK_EQ(wire, R"({"id":"c-2","method":"system.getStatus","params":{"note":{"mac":")" + std::string(64, 'a') +
+                       R"("}},"protocol":"nova.bridge","seq":2,"version":"1.0","mac":"571243fabc9e7f7ec6511d2aefde99607cdc947e77203fd1f6643dd699690691"})");
+    auto decoded = decode_request(wire);
+    REQUIRE(decoded);
+    CHECK_EQ(*decoded.value->mac, "571243fabc9e7f7ec6511d2aefde99607cdc947e77203fd1f6643dd699690691");
+    CHECK(verify_mac(sk, wire, *decoded.value->mac));
+    // The nested value is not the signature.
+    CHECK(!verify_mac(sk, wire, std::string(64, 'a')));
+}
+
+TEST_CASE(hmac_key_is_decoded_secret) {
+    // PROTOCOL.md Appendix A: the key is the 32 bytes decoded from device_secret, not its 64 ASCII chars.
+    std::string msg = std::string("nova-login|") + kServerNonce + "|" + kClientNonce;
+    CHECK_EQ(to_hex(hmac_sha256(*from_hex(kSecret), msg)),
+             "f8d7a9a99390edf55f8f28be11a747cb6ae9a42ee47bcb6aab42294daa519a9e");
+    Bytes ascii(kSecret, kSecret + 64);
+    CHECK_EQ(to_hex(hmac_sha256(ascii, msg)), "a7787786f2156f1c19390bc4042ca20b132c1432d50700816025d7571a1b6210");
+}
+
 NOVA_TEST_MAIN()

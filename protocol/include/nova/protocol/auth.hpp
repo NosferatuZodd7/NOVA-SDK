@@ -26,18 +26,21 @@ std::optional<Digest256> derive_session_key(std::string_view device_secret_hex, 
 
 inline constexpr std::string_view kEmptyMacPlaceholder = R"("mac":"")";
 
-// Input: serialized request containing `"mac":""`. Output: the same text with
-// the first placeholder replaced by `"mac":"<64 hex>"`. nullopt if the
-// placeholder is missing.
+// PROTOCOL.md 4.3: `mac` is the last member of the request object, so the
+// text ends with `"mac":"<64 hex>"}`; the MAC input is that text with the hex
+// removed (ending `"mac":""}`). Nested "mac" keys inside params do not matter.
+
+// Input: serialized request ending with `"mac":""}`. Output: the same text with
+// the hex filled in. nullopt if the text does not end that way.
 std::optional<std::string> compute_mac(const Digest256& session_key, std::string_view text_with_empty_mac);
 
-// Server side, on the raw received text: replaces the first `"mac":"<64 hex>"`
-// with `"mac":""`, recomputes and compares in constant time. `parsed_mac` is
-// the top-level `mac` value from the decoded request; it must equal the hex
-// that was replaced, otherwise verification fails.
+// Server side, on the raw received text: the text must end with
+// `"mac":"<64 lowercase hex>"}` and that hex must equal `parsed_mac` (the
+// decoded top-level value); recomputes over the text with the hex removed and
+// compares in constant time.
 bool verify_mac(const Digest256& session_key, std::string_view raw_text, std::string_view parsed_mac);
 
-// Sets req.seq, encodes with "mac":"" and signs. Returns the wire text.
+// Sets req.seq, encodes with "mac" last and signs. Returns the wire text.
 std::string sign_request(Request req, std::uint64_t seq, const Digest256& session_key);
 
 // 32 lowercase hex chars (16 random bytes).

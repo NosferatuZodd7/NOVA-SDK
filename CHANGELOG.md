@@ -6,7 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.1.1] - Unreleased
 
+The contract text changed (PROTOCOL.md), hence the version bump.
+
+### Changed (breaking for the draft protocol)
+- MAC canonical form: `mac` is now the last member of the request and the
+  receiver takes it from the end of the text, so a `"mac"` nested in params no
+  longer matters. `encode()`, `sign_request`, `compute_mac` and `verify_mac`
+  follow it; requests signed by NOVA-SDK 0.1.0 (`mac` before `params`) are
+  rejected with `REPLAY_DETECTED`. New Appendix A vectors.
+- An expired session now answers `SESSION_EXPIRED` (new wire code 16,
+  `NOVA_ERR_SESSION_EXPIRED`, not retryable) instead of `UNAUTHENTICATED`, then
+  closes on the next message; the C++ client reconnects and logs in again.
+- `session.reconnecting` removed from the v1 event list.
+
 ### Added
+- `protocol/schemas/params.schema.json`: params of every method in §6; the
+  contract test validates recorded requests against it and checks that it
+  covers exactly the SDK's method table.
+- `nova-conformance`: `mac.nested_in_params`, `mac.not_last`.
 - `nova-conformance`: CLI that checks a Bridge against PROTOCOL.md (text or
   JSON report, non-zero exit on failure), run by ctest against the mock Bridge.
   `--revoke-self` revokes the test device at the end when the console granted
@@ -23,6 +40,14 @@ All notable changes to this project are documented here. The format follows
   that `seq` may have gaps but must be strictly greater than the previous
   request's. The mock Bridge implements all three; `nova-conformance` checks
   the shared failed-authentication limit (`limits.failed_pairing_counts`).
+- Hardening so a client can be written without NOVA-SDK: HMAC key bytes
+  stated with a wrong-key vector; the MAC canonical form; which schemas ship;
+  `events.subscribe`/`unsubscribe` params and semantics (per-connection
+  patterns, no subscription ids); session expiry; 1009 close vs
+  `PAYLOAD_TOO_LARGE`; `deadline_ms` bounds the response, not the side effect
+  (`DEADLINE_EXCEEDED` = unknown outcome); `session.*` events defined; new §4.4
+  naming the v1 security limitation (offline brute force of a captured pairing,
+  no TLS until a later protocol version).
 - Made normative: `auth.devices.revoke` returns `{revoked: device_id}` and
   answers before it closes the revoked device's connections;
   `auth.pair.complete` is only accepted on the connection that ran
