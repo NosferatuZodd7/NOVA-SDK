@@ -15,6 +15,7 @@ What is in this repository:
 | `capi/` | `nova::c`, `nova::c_static` | Stable C ABI (`nova/nova_c.h`) for other languages. |
 | `mock_bridge/` | `nova::mock_bridge`, `nova-mock-bridge` | Mock Bridge implementing the server side of the protocol from JSON fixtures (`fixtures/`). For tests and for app development without a console. |
 | `protocol/schemas/` | | JSON Schemas (draft 2020-12) of the wire messages. |
+| `protocol/testvectors/` | | Crypto test vectors (pairing/login proofs, session key, request MAC) for clients written without the SDK, with a Python verifier. |
 | `conformance/` | `nova-conformance` | CLI that checks any Bridge against PROTOCOL.md, one PASS/FAIL/SKIP line per check. |
 
 Status: **0.1.1, unreleased**. Everything here is tested against the mock

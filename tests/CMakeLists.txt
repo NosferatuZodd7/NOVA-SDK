@@ -12,6 +12,14 @@ add_test(NAME protocol.crypto COMMAND test_crypto)
 add_test(NAME protocol.envelope COMMAND test_protocol)
 add_test(NAME protocol.websocket COMMAND test_websocket)
 
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+  # The published crypto test vectors, recomputed with Python's standard library; Appendix A must agree.
+  add_test(NAME protocol.testvectors
+           COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/protocol/testvectors/verify.py
+                   ${PROJECT_SOURCE_DIR}/protocol/testvectors/crypto-v1.json ${PROJECT_SOURCE_DIR}/docs/PROTOCOL.md)
+endif()
+
 if(TARGET nova_mock_bridge)
   nova_add_test(test_integration nova::mock_bridge)
   target_compile_definitions(test_integration PRIVATE NOVA_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/fixtures")
@@ -40,7 +48,6 @@ if(TARGET nova_mock_bridge)
   add_executable(contract_dump contract/contract_dump.cpp)
   target_link_libraries(contract_dump PRIVATE nova::mock_bridge)
   nova_set_warnings(contract_dump)
-  find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
     set(_msgs ${CMAKE_CURRENT_BINARY_DIR}/contract_messages.jsonl)
     add_test(NAME contract.dump COMMAND contract_dump ${PROJECT_SOURCE_DIR}/fixtures ${_msgs})

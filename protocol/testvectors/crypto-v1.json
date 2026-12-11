@@ -1,0 +1,179 @@
+{
+  "name": "NOVA Bridge protocol 1.x crypto test vectors",
+  "spec": "docs/PROTOCOL.md sections 4.2 and 4.3; the cases marked appendix_a are also printed in its Appendix A",
+  "conventions": [
+    "HMAC is HMAC-SHA256. Every hex value is lowercase. Every message is the UTF-8 encoding of the string shown.",
+    "pairing proof: key = the ASCII bytes of the 6-digit code.",
+    "login proof and session_key: key = the 32 bytes that device_secret (64 hex chars) decodes to, never its ASCII characters.",
+    "request mac: key = the 32 raw bytes of session_key; message = mac_input, the request text with \"mac\":\"\" as the last member.",
+    "wire = mac_input with the 64 hex digits of mac inserted between its last two quotes.",
+    "valid: whether a receiver following PROTOCOL.md 4.3 accepts the wire text (whether the method then succeeds is out of scope)."
+  ],
+  "pairing_proof": [
+    {
+      "name": "set-A",
+      "appendix_a": true,
+      "code": "123456",
+      "pairing_id": "p-0001",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "message": "nova-pair|p-0001|000102030405060708090a0b0c0d0e0f",
+      "proof": "0d150dcaf907edd6feee9166593ce849db1674277bafcf467723aeb13d0d71cf"
+    },
+    {
+      "name": "set-B",
+      "appendix_a": false,
+      "code": "987654",
+      "pairing_id": "p-9c2e",
+      "client_nonce": "ffeeddccbbaa99887766554433221100",
+      "message": "nova-pair|p-9c2e|ffeeddccbbaa99887766554433221100",
+      "proof": "e406001eb225aeac6d7c57161434b0202b98189e9faad63622185136f1d3eb11"
+    }
+  ],
+  "login": [
+    {
+      "name": "set-A",
+      "appendix_a": true,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "proof_message": "nova-login|0f0e0d0c0b0a09080706050403020100|000102030405060708090a0b0c0d0e0f",
+      "proof": "f8d7a9a99390edf55f8f28be11a747cb6ae9a42ee47bcb6aab42294daa519a9e",
+      "session_key_message": "nova-session|0f0e0d0c0b0a09080706050403020100|000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "wrong_proof_if_key_is_ascii_hex": "a7787786f2156f1c19390bc4042ca20b132c1432d50700816025d7571a1b6210"
+    },
+    {
+      "name": "set-B",
+      "appendix_a": false,
+      "device_secret": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+      "server_nonce": "8899aabbccddeeff0011223344556677",
+      "client_nonce": "ffeeddccbbaa99887766554433221100",
+      "proof_message": "nova-login|8899aabbccddeeff0011223344556677|ffeeddccbbaa99887766554433221100",
+      "proof": "b47ea6d3ede3ce4d603ba78a2cb4f2ab258fb91b071a9ef9efbd3bfd08a3830e",
+      "session_key_message": "nova-session|8899aabbccddeeff0011223344556677|ffeeddccbbaa99887766554433221100",
+      "session_key": "d1c034d06ecffad5284f0409a75ae6111a633875c338e5ceb545f71ac2fc2601",
+      "wrong_proof_if_key_is_ascii_hex": "462ec2c1ab8f2c0298b50b52bf8c0a1066f5641712e280fe23e557cd9461252b"
+    }
+  ],
+  "request_mac": [
+    {
+      "name": "minimal",
+      "appendix_a": true,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "mac_input": "{\"id\":\"c-1\",\"method\":\"system.getInfo\",\"params\":{},\"protocol\":\"nova.bridge\",\"seq\":1,\"version\":\"1.0\",\"mac\":\"\"}",
+      "mac": "aa70ea742b2edd983baf27de1dbd067df4ba9e1d3fb99fbe4176d3a96d798580",
+      "wire": "{\"id\":\"c-1\",\"method\":\"system.getInfo\",\"params\":{},\"protocol\":\"nova.bridge\",\"seq\":1,\"version\":\"1.0\",\"mac\":\"aa70ea742b2edd983baf27de1dbd067df4ba9e1d3fb99fbe4176d3a96d798580\"}",
+      "valid": true
+    },
+    {
+      "name": "nested-mac-in-params",
+      "appendix_a": true,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "mac_input": "{\"id\":\"c-2\",\"method\":\"system.getStatus\",\"params\":{\"note\":{\"mac\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"protocol\":\"nova.bridge\",\"seq\":2,\"version\":\"1.0\",\"mac\":\"\"}",
+      "mac": "571243fabc9e7f7ec6511d2aefde99607cdc947e77203fd1f6643dd699690691",
+      "wire": "{\"id\":\"c-2\",\"method\":\"system.getStatus\",\"params\":{\"note\":{\"mac\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"protocol\":\"nova.bridge\",\"seq\":2,\"version\":\"1.0\",\"mac\":\"571243fabc9e7f7ec6511d2aefde99607cdc947e77203fd1f6643dd699690691\"}",
+      "valid": true,
+      "note": "a \"mac\" member inside params is ordinary data; only the top-level, last \"mac\" is the signature"
+    },
+    {
+      "name": "member-order-and-spacing-free",
+      "appendix_a": false,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "mac_input": "{\"protocol\": \"nova.bridge\", \"version\": \"1.0\", \"seq\": 3, \"id\": \"c-3\",\n \"method\": \"games.getLibrary\", \"params\": {\"limit\": 50, \"cursor\": null}, \"deadline_ms\": 5000,\"mac\":\"\"}",
+      "mac": "6cc1abbc8de026034d7bccafbd39a40e526e3d0f99bb81e8158fc387c81b42e4",
+      "wire": "{\"protocol\": \"nova.bridge\", \"version\": \"1.0\", \"seq\": 3, \"id\": \"c-3\",\n \"method\": \"games.getLibrary\", \"params\": {\"limit\": 50, \"cursor\": null}, \"deadline_ms\": 5000,\"mac\":\"6cc1abbc8de026034d7bccafbd39a40e526e3d0f99bb81e8158fc387c81b42e4\"}",
+      "valid": true,
+      "note": "the members before \"mac\" may come in any order and with any JSON whitespace; the MAC covers the exact text"
+    },
+    {
+      "name": "utf8-params",
+      "appendix_a": false,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "mac_input": "{\"id\":\"c-4\",\"method\":\"profiles.get\",\"params\":{\"id\":\"caf\u00e9-\u2603\"},\"protocol\":\"nova.bridge\",\"seq\":4,\"version\":\"1.0\",\"mac\":\"\"}",
+      "mac": "9736f17239a7266041a33563378248e867dea75fc2b9b67a945a75ea8269908b",
+      "wire": "{\"id\":\"c-4\",\"method\":\"profiles.get\",\"params\":{\"id\":\"caf\u00e9-\u2603\"},\"protocol\":\"nova.bridge\",\"seq\":4,\"version\":\"1.0\",\"mac\":\"9736f17239a7266041a33563378248e867dea75fc2b9b67a945a75ea8269908b\"}",
+      "valid": true,
+      "note": "params contain U+00E9 and U+2603 written as raw UTF-8 bytes (2 and 3 bytes); the MAC covers those bytes"
+    },
+    {
+      "name": "utf8-params-escaped",
+      "appendix_a": false,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "mac_input": "{\"id\":\"c-5\",\"method\":\"profiles.get\",\"params\":{\"id\":\"caf\\u00e9-\\u2603\"},\"protocol\":\"nova.bridge\",\"seq\":5,\"version\":\"1.0\",\"mac\":\"\"}",
+      "mac": "f56e2ec08feadbda98476e0ab231e96088494bf38f8d4e8ff4ad281ae5f36bee",
+      "wire": "{\"id\":\"c-5\",\"method\":\"profiles.get\",\"params\":{\"id\":\"caf\\u00e9-\\u2603\"},\"protocol\":\"nova.bridge\",\"seq\":5,\"version\":\"1.0\",\"mac\":\"f56e2ec08feadbda98476e0ab231e96088494bf38f8d4e8ff4ad281ae5f36bee\"}",
+      "valid": true,
+      "note": "the same value written with JSON \\u escapes (ASCII text): a different text, so a different MAC; receivers must not re-serialize before checking"
+    },
+    {
+      "name": "mac-not-last",
+      "appendix_a": false,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "wire": "{\"id\":\"c-1\",\"mac\":\"22c5c71595a59c7a79d0ad81c9824fc37d5604730cb047c16e9d90846140d90b\",\"method\":\"system.getInfo\",\"params\":{},\"protocol\":\"nova.bridge\",\"seq\":1,\"version\":\"1.0\"}",
+      "valid": false,
+      "reason": "\"mac\" is not the last member of the top-level object"
+    },
+    {
+      "name": "trailing-newline",
+      "appendix_a": false,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "wire": "{\"id\":\"c-1\",\"method\":\"system.getInfo\",\"params\":{},\"protocol\":\"nova.bridge\",\"seq\":1,\"version\":\"1.0\",\"mac\":\"aa70ea742b2edd983baf27de1dbd067df4ba9e1d3fb99fbe4176d3a96d798580\"}\n",
+      "valid": false,
+      "reason": "the text must end with the closing brace"
+    },
+    {
+      "name": "uppercase-hex",
+      "appendix_a": false,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "wire": "{\"id\":\"c-1\",\"method\":\"system.getInfo\",\"params\":{},\"protocol\":\"nova.bridge\",\"seq\":1,\"version\":\"1.0\",\"mac\":\"AA70EA742B2EDD983BAF27DE1DBD067DF4BA9E1D3FB99FBE4176D3A96D798580\"}",
+      "valid": false,
+      "reason": "the mac must be 64 lowercase hex digits"
+    },
+    {
+      "name": "tampered-seq",
+      "appendix_a": false,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "wire": "{\"id\":\"c-1\",\"method\":\"system.getInfo\",\"params\":{},\"protocol\":\"nova.bridge\",\"seq\":2,\"version\":\"1.0\",\"mac\":\"aa70ea742b2edd983baf27de1dbd067df4ba9e1d3fb99fbe4176d3a96d798580\"}",
+      "valid": false,
+      "reason": "the text differs from the one that was signed"
+    },
+    {
+      "name": "mac-only-inside-params",
+      "appendix_a": false,
+      "device_secret": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+      "server_nonce": "0f0e0d0c0b0a09080706050403020100",
+      "client_nonce": "000102030405060708090a0b0c0d0e0f",
+      "session_key": "efe40f15a47b610223f7fead6ee4fcc36ca8b05411c76a7db6884483fe345b6a",
+      "wire": "{\"id\":\"c-6\",\"method\":\"system.getStatus\",\"protocol\":\"nova.bridge\",\"seq\":6,\"version\":\"1.0\",\"params\":{\"mac\":\"beb2e8b39f8f86a418f7b01f98ee8a7f1ad56566dab4996f4b1742503759959a\"}}",
+      "valid": false,
+      "reason": "there is no top-level \"mac\"; a receiver that strips the last \"mac\" it finds would wrongly accept this"
+    }
+  ]
+}

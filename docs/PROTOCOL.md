@@ -8,8 +8,9 @@ JSON Schemas (draft 2020-12) live in `protocol/schemas/`: `request`,
 `params` (the params of every method in §6), `response`, `error`, `event`,
 `handshake` (the `hello` event), `capability-manifest` and `job`. They are
 normative where this prose and a schema disagree. Other result shapes are in
-Appendix B. Appendix A has test vectors for every hash a client computes, so a
-client that does not use NOVA-SDK can check itself.
+Appendix B. Appendix A has test vectors for every hash a client computes, and
+`protocol/testvectors/crypto-v1.json` has the same cases and more in
+machine-readable form, so a client that does not use NOVA-SDK can check itself.
 
 ## 1. Transport
 
@@ -285,8 +286,18 @@ independently; the contract test suite runs the SDK against the Bridge.
 
 ## Appendix A. Test vectors
 
-All values are lowercase hex; strings are UTF-8. They are checked by
-`tests/test_crypto.cpp` and were cross-checked with Python's `hmac` module.
+All values are lowercase hex; strings are UTF-8. This appendix is checked by
+`tests/test_crypto.cpp`.
+
+Machine-readable vectors: `protocol/testvectors/crypto-v1.json` has these cases
+plus a second key set, free member order and spacing, UTF-8 params (raw and
+`\u`-escaped), and requests a receiver must reject (`valid: false`: `mac` not
+last, trailing newline, uppercase hex, tampered text, `mac` only inside
+params). It is normative like this appendix; its `conventions` member says how
+each field is computed. `protocol/testvectors/verify.py` recomputes every case
+with Python's standard library and checks that this appendix matches the file
+(ctest `protocol.testvectors`); nova-conformance checks its own crypto against
+the file at the start of every run (`selftest.crypto_vectors`).
 
 | Input | Value |
 |---|---|

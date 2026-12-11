@@ -20,6 +20,13 @@ The contract text changed (PROTOCOL.md), hence the version bump.
 - `session.reconnecting` removed from the v1 event list.
 
 ### Added
+- `protocol/testvectors/crypto-v1.json`: machine-readable crypto test vectors
+  (pairing proof, login proof, session key, request MAC including a nested
+  `"mac"`, member order, UTF-8, and requests a receiver must reject) for
+  clients written without NOVA-SDK. `verify.py` recomputes them with Python's
+  standard library and checks PROTOCOL.md Appendix A against them (ctest
+  `protocol.testvectors`); `nova-conformance` checks its own crypto against
+  them on every run (`selftest.crypto_vectors`).
 - `protocol/schemas/params.schema.json`: params of every method in §6; the
   contract test validates recorded requests against it and checks that it
   covers exactly the SDK's method table.

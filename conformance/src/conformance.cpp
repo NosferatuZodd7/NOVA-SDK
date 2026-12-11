@@ -60,7 +60,45 @@ std::string parse_url(const std::string& url, Options& o) {
     return {};
 }
 
+extern const char* const kCryptoVectorsJson;  // crypto_vectors.cpp, generated from protocol/testvectors
+
 namespace {
+
+// The published vectors: this tool's proofs, session keys and MAC checks must agree with them, or its
+// verdicts on a Bridge mean nothing. Returns the first disagreement, or empty.
+std::string check_crypto_vectors(std::size_t& cases) {
+    json v = json::parse(kCryptoVectorsJson, nullptr, false);
+    if (!v.is_object()) return "the embedded file is not valid JSON";
+    auto str = [](const json& c, const char* k) { return c.value(k, std::string()); };
+    for (const auto& c : v.value("pairing_proof", json::array())) {
+        ++cases;
+        if (proto::pairing_proof(str(c, "code"), str(c, "pairing_id"), str(c, "client_nonce")) != str(c, "proof"))
+            return str(c, "name") + ": pairing proof";
+    }
+    for (const auto& c : v.value("login", json::array())) {
+        ++cases;
+        const std::string secret = str(c, "device_secret");
+        auto sk = proto::derive_session_key(secret, str(c, "server_nonce"), str(c, "client_nonce"));
+        if (proto::login_proof(secret, str(c, "server_nonce"), str(c, "client_nonce")).value_or("") != str(c, "proof"))
+            return str(c, "name") + ": login proof";
+        if (!sk || proto::to_hex(*sk) != str(c, "session_key")) return str(c, "name") + ": session_key";
+        proto::Bytes ascii_key(secret.begin(), secret.end());
+        if (proto::to_hex(proto::hmac_sha256(ascii_key, str(c, "proof_message"))) != str(c, "wrong_proof_if_key_is_ascii_hex"))
+            return str(c, "name") + ": wrong_proof_if_key_is_ascii_hex";
+    }
+    for (const auto& c : v.value("request_mac", json::array())) {
+        ++cases;
+        auto sk = proto::derive_session_key(str(c, "device_secret"), str(c, "server_nonce"), str(c, "client_nonce"));
+        const std::string wire = str(c, "wire");
+        const bool valid = c.value("valid", false);
+        if (!sk || proto::to_hex(*sk) != str(c, "session_key")) return str(c, "name") + ": session_key";
+        if (valid && proto::compute_mac(*sk, str(c, "mac_input")).value_or("") != wire) return str(c, "name") + ": mac";
+        json top = json::parse(wire, nullptr, false);
+        std::string mac = top.is_object() && top.contains("mac") && top["mac"].is_string() ? top["mac"].get<std::string>() : "";
+        if (proto::verify_mac(*sk, wire, mac) != valid) return str(c, "name") + ": receiver verdict";
+    }
+    return cases ? "" : "no cases";
+}
 
 // ------------------------------------------------------------------ raw WebSocket client
 
@@ -212,6 +250,10 @@ public:
     explicit Runner(const Options& o) : o_(o) {}
 
     std::vector<CheckResult> run() {
+        std::size_t cases = 0;
+        auto why = check_crypto_vectors(cases);
+        expect("selftest.crypto_vectors", why.empty(), "disagrees with protocol/testvectors/crypto-v1.json: " + why,
+               std::to_string(cases) + " published cases");
         transport_and_hello();
         version_and_errors();
         auto creds = pairing();
