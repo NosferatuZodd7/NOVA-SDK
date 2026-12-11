@@ -270,7 +270,7 @@ public:
                                    "mac.valid_request", "seq.gap_accepted", "mac.nested_in_params", "mac.missing",
                                    "mac.tampered", "mac.not_last",
                                    "seq.replay", "seq.non_increasing", "capabilities.manifest", "scope.denied",
-                                   "jobs.lifecycle", "events.subscribe"})
+                                   "jobs.lifecycle", "events.subscribe", "events.subscribe_result"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
         if (o_.limits) limits_traffic();
@@ -812,9 +812,32 @@ private:
     void jobs_and_events(Session& s, const Credentials& c) {
         if (!usable("events")) {
             add("events.subscribe", Status::Skip, "capability events not usable");
+            add("events.subscribe_result", Status::Skip, "capability events not usable");
         } else {
             auto r = call(s, "events.subscribe", {{"events", {"job.*"}}});
             expect("events.subscribe", r.ok(), r.describe());
+            // PROTOCOL.md 8: both calls return {subscribed: [every pattern in the connection's set after the call]}.
+            auto r2 = call(s, "events.subscribe", {{"events", {"update.completed"}}});
+            auto r3 = call(s, "events.unsubscribe", {{"events", {"update.completed"}}});
+            auto set_of = [](const Reply& x) {
+                std::optional<std::set<std::string>> out;
+                if (!x.ok() || !x.resp.result.is_object() || !x.resp.result.contains("subscribed") ||
+                    !x.resp.result["subscribed"].is_array())
+                    return out;
+                out.emplace();
+                for (const auto& p : x.resp.result["subscribed"]) {
+                    if (!p.is_string()) return decltype(out){};
+                    out->insert(p.get<std::string>());
+                }
+                return out;
+            };
+            auto shown = [](const Reply& x) { return x.ok() ? x.resp.result.dump() : x.describe(); };
+            auto a = set_of(r), b = set_of(r2), d = set_of(r3);
+            expect("events.subscribe_result",
+                   a && a->count("job.*") && b && b->count("job.*") && b->count("update.completed") && d &&
+                       d->count("job.*") && !d->count("update.completed"),
+                   "expected {\"subscribed\":[patterns now in the set]}; subscribe job.* -> " + shown(r) +
+                       ", subscribe update.completed -> " + shown(r2) + ", unsubscribe update.completed -> " + shown(r3));
             r = call(s, "events.subscribe", {{"events", {"not a pattern"}}});
             expect_error("events.invalid_pattern", r, proto::ErrorCode::InvalidRequest);
         }

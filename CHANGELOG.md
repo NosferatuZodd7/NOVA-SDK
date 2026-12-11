@@ -30,7 +30,9 @@ The contract text changed (PROTOCOL.md), hence the version bump.
 - `protocol/schemas/params.schema.json`: params of every method in §6; the
   contract test validates recorded requests against it and checks that it
   covers exactly the SDK's method table.
-- `nova-conformance`: `mac.nested_in_params`, `mac.not_last`.
+- `nova-conformance`: `mac.nested_in_params`, `mac.not_last`, and
+  `events.subscribe_result` (subscribe/unsubscribe answer `{subscribed: [...]}`
+  with the connection's patterns after the call).
 - `nova-conformance`: CLI that checks a Bridge against PROTOCOL.md (text or
   JSON report, non-zero exit on failure), run by ctest against the mock Bridge.
   `--revoke-self` revokes the test device at the end when the console granted
