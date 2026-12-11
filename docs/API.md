@@ -136,6 +136,25 @@ then drops the connection and reconnects and logs in the same way.
 `make_inprocess_transport(InProcessServer&)`. Supply your own through
 `ConnectionOptions::transport_factory` (it is called again on every reconnect).
 
+### ConsoleProvider
+
+`nova/provider.hpp` is the app-side console interface of
+[PROVIDER.md](PROVIDER.md); `nova/nova_provider.hpp` implements it over a
+Bridge. Every operation returns `nova::provider::Result<T>` (value or
+`ProviderError{kind, message, code, retryable}`) and never throws.
+
+```cpp
+nova::provider::NovaProviderOptions po;
+po.endpoint = {"192.0.2.20", 7710, "/nova/v1"};
+po.credentials = creds;                       // from pairing; without: detect()/version() only
+nova::provider::NovaProvider p(po);
+if (auto d = p.detect(); d && *d) {
+    auto caps = p.capabilities();             // all ten, supported | unsupported | untested
+    auto st = p.status();
+    if (!st) std::cerr << nova::provider::error_text(st.error()) << "\n";  // e.g. authRequired
+}
+```
+
 ## C ABI
 
 Header `nova/nova_c.h`; link `nova::c` (shared, `libnova_c.so.1`) or
@@ -190,6 +209,7 @@ auto creds = bridge.add_device("test", nova::ClientKind::Desktop, nova::protocol
 bridge.emit_event("game.started", {{"title_id", "TEST00002"}});
 bridge.set_method_delay("system.getStatus", 500ms);   // deadline tests
 bridge.drop_connections();                             // reconnect tests
+bridge.set_provider({"other", "Other provider", "1.0"});   // provider swapped (ProviderChanged tests)
 ```
 
 `cfg.unavailable_sample = true` (CLI: `--with-unavailable-sample`, off by

@@ -67,6 +67,8 @@ public:
     void drop_connections();  // simulates a network failure
     void set_capability(const Capability& capability);  // replace/add by id (granted is computed)
     void set_method_delay(const std::string& method, std::chrono::milliseconds delay);
+    // Simulates the console's homebrew provider being replaced: hello `provider` and system.getInfo `provider`.
+    void set_provider(const ProviderInfo& provider);
     std::optional<std::string> pending_pairing_code() const;
     std::size_t connection_count() const;
 

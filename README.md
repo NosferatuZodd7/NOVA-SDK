@@ -92,6 +92,10 @@ nova_client_destroy(c);
 
 Full examples: [examples/cpp_list_capabilities.cpp](examples/cpp_list_capabilities.cpp),
 [examples/c_system_info.c](examples/c_system_info.c). API guide: [docs/API.md](docs/API.md).
+Apps that want one interface for whatever runs on the console use
+`ConsoleProvider` and its NOVA implementation `NovaProvider`
+([docs/PROVIDER.md](docs/PROVIDER.md)); it is app-side and adds nothing to the
+wire protocol.
 
 ## Conformance tool
 

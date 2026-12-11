@@ -26,6 +26,22 @@ The contract text changed (PROTOCOL.md), hence the version bump.
 - `session.reconnecting` removed from the v1 event list.
 
 ### Added
+- ConsoleProvider (`nova/provider.hpp`, [docs/PROVIDER.md](docs/PROVIDER.md)):
+  the app-side, provider-independent console interface: `id`, `displayName`,
+  `detect()`, `version()`, `capabilities()` over ten capabilities (install,
+  uninstall, installQueue, status, events, restMode, klog, saves, files,
+  notify), each supported / unsupported / untested, and typed errors
+  (notSupported, versionUntested, unreachable, authRequired, providerChanged,
+  failed) instead of exceptions. `NovaProvider` (`nova/nova_provider.hpp`) is
+  the reference implementation: status and events from the Bridge manifest,
+  the other eight unsupported; it detects a changed provider (hello
+  `provider`, `system.getInfo` `provider.id`, protocol major) after each
+  re-login. No wire change.
+- `nova::Result<T, E>`: the error type is now a parameter (default
+  `nova::Error`), so the provider results reuse it.
+- `nova-conformance`: `provider.*` checks run NovaProvider against the Bridge
+  under test.
+- Mock Bridge: `set_provider()` simulates a replaced provider.
 - `protocol/testvectors/crypto-v1.json`: machine-readable crypto test vectors
   (pairing proof, login proof, session key, request MAC including a nested
   `"mac"`, member order, UTF-8, and requests a receiver must reject) for

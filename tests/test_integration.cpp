@@ -8,6 +8,7 @@
 
 #include "nova/client.hpp"
 #include "nova/mock_bridge.hpp"
+#include "nova/nova_provider.hpp"
 #include "nova/protocol.hpp"
 #include "nova_test.hpp"
 
@@ -630,6 +631,177 @@ TEST_CASE(in_flight_limit) {
     }
     CHECK_EQ(limited, 6);
     CHECK_EQ(ok, 64);
+}
+
+// ---------------------------------------------------------------- ConsoleProvider (docs/PROVIDER.md)
+
+namespace {
+provider::NovaProviderOptions provider_options(Env& env, std::optional<DeviceCredentials> creds) {
+    auto o = env.options(std::move(creds));
+    provider::NovaProviderOptions p;
+    p.endpoint = o.endpoint;
+    p.credentials = o.credentials;
+    p.transport_factory = o.transport_factory;
+    p.timeout = 2s;
+    return p;
+}
+}  // namespace
+
+TEST_CASE(nova_provider_over_the_mock) {
+    using provider::Capability;
+    using provider::ErrorKind;
+    using provider::Support;
+    Env env;
+    provider::NovaProvider p(provider_options(env, env.desktop()));
+    CHECK_EQ(p.id(), "nova");
+    CHECK(p.detect().value());
+    auto version = p.version();
+    CHECK(version.ok() && version.value() == "0.1.0-mock");
+
+    auto caps = p.capabilities();
+    REQUIRE(caps.ok());
+    CHECK_EQ(caps->size(), 10u);
+    for (auto c : provider::kAllCapabilities) {
+        bool nova = c == Capability::Status || c == Capability::Events;
+        CHECK(caps->at(c) == (nova ? Support::Supported : Support::Unsupported));
+    }
+
+    auto st = p.status();
+    REQUIRE(st.ok());
+    CHECK_EQ(st->provider_version, "0.1.0-mock");
+    CHECK(st->firmware == std::optional<std::string>("0.00-mock"));
+    CHECK(st->running_title_known && st->running_title && st->running_title->title_id == "TEST00001");
+    CHECK(!st->uptime_ms && !st->free_space_bytes && !st->network);  // NOVA cannot tell: left empty
+
+    std::mutex mu;
+    std::vector<provider::ProviderEvent> seen;
+    auto sub = p.subscribe({provider::EventKind::TitleChanged, provider::EventKind::Other}, [&](const provider::ProviderEvent& e) {
+        std::lock_guard<std::mutex> lock(mu);
+        seen.push_back(e);
+    });
+    REQUIRE(sub.ok());
+    env.bridge.emit_event("game.started", {{"title_id", "TEST00002"}, {"name", "Sample Game Two"}});
+    env.bridge.emit_event("system.warning", {{"message", "test"}});
+    env.bridge.emit_event("game.exited", {{"title_id", "TEST00002"}});
+    CHECK(wait_until([&] {
+        std::lock_guard<std::mutex> lock(mu);
+        return seen.size() >= 3;
+    }));
+    {
+        std::lock_guard<std::mutex> lock(mu);
+        REQUIRE(seen.size() >= 3);
+        CHECK(seen[0].kind == provider::EventKind::TitleChanged && seen[0].title && seen[0].title->title_id == "TEST00002");
+        CHECK(seen[1].kind == provider::EventKind::Other && seen[1].name == "system.warning");
+        CHECK(seen[2].kind == provider::EventKind::TitleChanged && !seen[2].title);
+    }
+    CHECK(p.unsubscribe(*sub).ok());
+    CHECK(p.subscribe({provider::EventKind::InstallProgress}, [](const provider::ProviderEvent&) {}).error().kind ==
+          ErrorKind::NotSupported);
+
+    // The eight capabilities NOVA v1 has no method for: NotSupported, nothing thrown.
+    CHECK(p.read_klog(std::nullopt, 5).error().kind == ErrorKind::NotSupported);  // diagnostics.getLogs is not klog
+    CHECK(p.install({"http://192.0.2.10:8080/pkg/demo.pkg", "", ""}).error().kind == ErrorKind::NotSupported);
+    CHECK(p.uninstall("TEST00001").error().kind == ErrorKind::NotSupported);
+    CHECK(p.install_queue().error().kind == ErrorKind::NotSupported);
+    CHECK(p.cancel_install("t-1").error().kind == ErrorKind::NotSupported);
+    CHECK(p.enter_rest_mode().error().kind == ErrorKind::NotSupported);
+    CHECK(p.list_saves("").error().kind == ErrorKind::NotSupported);
+    CHECK(p.list_files("/").error().kind == ErrorKind::NotSupported);
+    CHECK(p.notify("hello").error().kind == ErrorKind::NotSupported);
+}
+
+TEST_CASE(nova_provider_untested_auth_and_unreachable) {
+    using provider::ErrorKind;
+    using provider::Support;
+    Env env;
+    auto creds = env.desktop();
+
+    auto o = provider_options(env, creds);
+    o.tested_versions = {"9.9.9"};  // the mock's version is not in it
+    provider::NovaProvider untested(o);
+    CHECK(untested.capabilities()->at(provider::Capability::Status) == Support::Untested);
+    CHECK(untested.status().error().kind == ErrorKind::VersionUntested);
+    o.allow_untested = true;
+    CHECK(provider::NovaProvider(o).status().ok());
+
+    provider::NovaProvider anonymous(provider_options(env, std::nullopt));
+    CHECK(anonymous.detect().value());
+    auto version = anonymous.version();
+    CHECK(version.ok() && version.value() == "0.1.0-mock");
+    CHECK(anonymous.capabilities().error().kind == ErrorKind::AuthRequired);
+    CHECK(anonymous.status().error().kind == ErrorKind::AuthRequired);
+
+    // The Bridge supports system.status, but a pairing without READ_SYSTEM may not use it.
+    auto narrow = env.bridge.add_device("narrow", ClientKind::Tv, ScopeSet{Scope::ReadLibrary});
+    provider::NovaProvider limited(provider_options(env, narrow));
+    CHECK(limited.capabilities()->at(provider::Capability::Status) == Support::Supported);  // the Bridge can
+    auto e = limited.status().error();                                                       // this pairing cannot
+    CHECK(e.kind == ErrorKind::AuthRequired);
+    CHECK_EQ(e.code, "PERMISSION_DENIED");
+
+    provider::NovaProviderOptions nowhere;
+    nowhere.endpoint.port = 1;  // nothing listens there
+    nowhere.timeout = 500ms;
+    nowhere.credentials = creds;
+    provider::NovaProvider gone(nowhere);
+    CHECK(!gone.detect().value());
+    CHECK(gone.status().error().kind == ErrorKind::Unreachable);
+}
+
+TEST_CASE(nova_provider_detects_a_changed_provider) {
+    using provider::ErrorKind;
+    Env env;
+    provider::NovaProvider p(provider_options(env, env.desktop()));
+    REQUIRE(p.status().ok());  // first login: records provider.id "mock" and protocol major 1
+    // Once the client has logged in again by itself, the next call checks the identity.
+    auto after_reconnect = [&] {
+        provider::Result<provider::ConsoleStatus> r = provider::ProviderError{ErrorKind::Unreachable, "", {}, true};
+        wait_until([&] {
+            r = p.status();
+            return r.ok() || r.error().kind != ErrorKind::Unreachable;
+        });
+        return r;
+    };
+
+    env.bridge.drop_connections();  // same Bridge, same provider: still fine
+    CHECK(after_reconnect().ok());
+
+    env.bridge.set_provider({"other-provider", "Other provider", "1.0"});
+    env.bridge.drop_connections();
+    auto r = after_reconnect();
+    REQUIRE(!r.ok());
+    CHECK(r.error().kind == ErrorKind::ProviderChanged);
+    CHECK(r.error().message.find("other-provider") != std::string::npos);
+    // Sticky for this object; a new NovaProvider (re-detection) accepts the new provider.
+    CHECK(p.status().error().kind == ErrorKind::ProviderChanged);
+    CHECK(p.capabilities().error().kind == ErrorKind::ProviderChanged);
+    CHECK(p.version().error().kind == ErrorKind::ProviderChanged);
+    CHECK(provider::NovaProvider(provider_options(env, env.desktop())).status().ok());
+}
+
+TEST_CASE(nova_error_mapping) {
+    using provider::ErrorKind;
+    auto kind = [](ErrorCode c) { return provider::from_nova_error(make_error(c, "x")).kind; };
+    CHECK(kind(ErrorCode::MethodNotFound) == ErrorKind::NotSupported);
+    CHECK(kind(ErrorCode::CapabilityUnsupported) == ErrorKind::NotSupported);
+    CHECK(kind(ErrorCode::Unauthenticated) == ErrorKind::AuthRequired);
+    CHECK(kind(ErrorCode::PermissionDenied) == ErrorKind::AuthRequired);
+    CHECK(kind(ErrorCode::SessionExpired) == ErrorKind::AuthRequired);
+    CHECK(kind(ErrorCode::TransportError) == ErrorKind::Unreachable);
+    CHECK(kind(ErrorCode::Cancelled) == ErrorKind::Unreachable);
+    CHECK(kind(ErrorCode::ProtocolError) == ErrorKind::ProviderChanged);
+    CHECK(kind(ErrorCode::UnsupportedVersion) == ErrorKind::ProviderChanged);
+    CHECK(kind(ErrorCode::ReplayDetected) == ErrorKind::ProviderChanged);
+    for (auto c : {ErrorCode::InvalidRequest, ErrorCode::CapabilityUnavailable, ErrorCode::NotFound, ErrorCode::Conflict,
+                   ErrorCode::RateLimited, ErrorCode::PayloadTooLarge, ErrorCode::DeadlineExceeded,
+                   ErrorCode::BackendError, ErrorCode::Internal, ErrorCode::Unknown})
+        CHECK(kind(c) == ErrorKind::Failed);
+    auto f = provider::from_nova_error(make_error(ErrorCode::CapabilityUnavailable, "busy"));
+    CHECK(f.retryable);
+    CHECK_EQ(f.code, "CAPABILITY_UNAVAILABLE");
+    CHECK_EQ(provider::to_string(provider::Capability::InstallQueue), "installQueue");
+    CHECK(provider::capability_from_string("restMode") == provider::Capability::RestMode);
+    CHECK(!provider::capability_from_string("power").has_value());
 }
 
 NOVA_TEST_MAIN()

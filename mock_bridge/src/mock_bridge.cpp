@@ -822,6 +822,12 @@ void MockBridge::set_method_delay(const std::string& method, std::chrono::millis
     impl_->delays[method] = delay;
 }
 
+void MockBridge::set_provider(const ProviderInfo& provider) {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    impl_->provider_id = provider.id;
+    impl_->system["provider"] = {{"id", provider.id}, {"name", provider.name}, {"version", provider.version}};
+}
+
 std::optional<std::string> MockBridge::pending_pairing_code() const {
     std::lock_guard<std::mutex> lock(impl_->mu);
     if (!impl_->pairing) return std::nullopt;

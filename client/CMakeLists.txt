@@ -1,6 +1,8 @@
 add_library(nova_client STATIC
   src/api.cpp
   src/client.cpp
+  src/nova_provider.cpp
+  src/provider.cpp
   src/socket_util.cpp
   src/transports.cpp)
 add_library(nova::client ALIAS nova_client)

@@ -12,6 +12,9 @@ normative where this prose and a schema disagree. Other result shapes are in
 Appendix B. Appendix A has test vectors for every hash a client computes, and
 `protocol/testvectors/crypto-v1.json` has the same cases and more in
 machine-readable form, so a client that does not use NOVA-SDK can check itself.
+How apps see a console through one provider-independent interface
+(ConsoleProvider, with NOVA as one provider) is defined in
+[PROVIDER.md](PROVIDER.md); it is app-side and adds no method here.
 
 ## 1. Transport
 

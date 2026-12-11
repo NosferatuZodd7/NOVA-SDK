@@ -7,6 +7,7 @@
 #include <set>
 #include <thread>
 
+#include "nova/nova_provider.hpp"
 #include "nova/protocol.hpp"
 #include "socket_util.hpp"
 
@@ -273,6 +274,7 @@ public:
                                    "jobs.lifecycle", "events.subscribe", "events.subscribe_result"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
+        provider_checks(creds);
         if (o_.limits) limits_traffic();
         // These add failed logins (re-login after revoke) or must not add any (unknown pairing ids); a Bridge
         // that counts them wrongly blocks logins, so they run after every check that needs a new login.
@@ -1061,6 +1063,102 @@ private:
             return add(id, Status::Pass, "revoked " + c.device_id + "; re-login not checked (rate limited)");
         expect(id, l.is_error(proto::ErrorCode::Unauthenticated), "login after revocation: " + l.describe(),
                "revoked " + c.device_id + "; its login is refused");
+    }
+
+    // ------------------------------------------------------------ ConsoleProvider (docs/PROVIDER.md)
+
+    // NovaProvider, the SDK's reference ConsoleProvider, over this Bridge: the tri-state must follow the manifest
+    // as PROVIDER.md specifies, call-time errors must be the typed ones, and nothing may throw.
+    void provider_checks(const std::optional<Credentials>& creds) {
+        if (fatal_) return;
+        namespace pv = nova::provider;
+        auto options = [&](bool with_creds) {
+            pv::NovaProviderOptions po;
+            po.endpoint = {o_.host, o_.port, o_.path};
+            po.client_name = "nova-conformance-provider";
+            po.timeout = o_.timeout;
+            if (with_creds && creds) po.credentials = DeviceCredentials{creds->device_id, creds->device_secret};
+            return po;
+        };
+        auto kind_of = [](const auto& r) { return r.ok() ? std::string("ok") : std::string(pv::to_string(r.error().kind)); };
+        try {
+            pv::NovaProvider anonymous(options(false));
+            auto d = anonymous.detect();
+            expect("provider.detect", d.ok() && d.value(), "detect() on a NOVA Bridge: " + (d.ok() ? "false" : pv::error_text(d.error())));
+            auto t = open();
+            std::string bridge_version = t ? t->hello.value("payload", json::object()).value("bridge_version", "") : "";
+            auto v = anonymous.version();
+            expect("provider.version", v.ok() && v.value() == bridge_version,
+                   "version() " + (v.ok() ? "\"" + v.value() + "\"" : pv::error_text(v.error())) +
+                       ", hello bridge_version \"" + bridge_version + "\"");
+            auto ac = anonymous.capabilities();
+            auto as = anonymous.status();
+            expect("provider.no_credentials",
+                   !ac.ok() && ac.error().kind == pv::ErrorKind::AuthRequired && !as.ok() &&
+                       as.error().kind == pv::ErrorKind::AuthRequired,
+                   "without pairing, capabilities() -> " + kind_of(ac) + ", status() -> " + kind_of(as) +
+                       " (PROVIDER.md: authRequired)");
+            std::vector<std::string> wrong;
+            auto unsupported = [&](const char* op, const auto& r) {
+                if (r.ok() || r.error().kind != pv::ErrorKind::NotSupported) wrong.push_back(std::string(op) + " -> " + kind_of(r));
+            };
+            unsupported("read_klog", anonymous.read_klog(std::nullopt, 1));
+            unsupported("install", anonymous.install({"http://192.0.2.10/none.pkg", "", ""}));
+            unsupported("uninstall", anonymous.uninstall("NONE00000"));
+            unsupported("install_queue", anonymous.install_queue());
+            unsupported("enter_rest_mode", anonymous.enter_rest_mode());
+            unsupported("list_saves", anonymous.list_saves(""));
+            unsupported("list_files", anonymous.list_files("/"));
+            unsupported("notify", anonymous.notify("conformance"));
+            std::string all;
+            for (const auto& w : wrong) all += (all.empty() ? "" : ", ") + w;
+            expect("provider.unsupported_ops", wrong.empty(), "expected notSupported: " + all);
+
+            if (!creds) {
+                for (const char* id : {"provider.capabilities", "provider.status", "provider.events"})
+                    add(id, Status::Skip, "no device credentials (pairing did not complete)");
+                return;
+            }
+            pv::NovaProvider p(options(true));
+            auto caps = p.capabilities();
+            if (!caps.ok()) {
+                add("provider.capabilities", Status::Fail, pv::error_text(caps.error()));
+                for (const char* id : {"provider.status", "provider.events"}) add(id, Status::Skip, "capabilities() failed");
+                return;
+            }
+            // PROVIDER.md "NovaProvider": the manifest's `supported` alone decides the tri-state (no tested list here).
+            auto expected = [&](pv::Capability c) {
+                const char* bridge = c == pv::Capability::Status ? "system.status" : c == pv::Capability::Events ? "events" : nullptr;
+                auto m = bridge ? find_cap(bridge) : std::nullopt;
+                return m && m->supported ? pv::Support::Supported : pv::Support::Unsupported;
+            };
+            std::string why = caps->size() == pv::kAllCapabilities.size() ? "" : "not all ten capabilities reported";
+            for (auto c : pv::kAllCapabilities)
+                if (caps->count(c) && caps->at(c) != expected(c))
+                    why += std::string(why.empty() ? "" : "; ") + std::string(pv::to_string(c)) + " is " +
+                           std::string(pv::to_string(caps->at(c))) + ", expected " + std::string(pv::to_string(expected(c)));
+            expect("provider.capabilities", why.empty(), why);
+
+            // A capability's operation: ok when usable, notSupported when unsupported, authRequired when not granted.
+            auto expect_op = [&](const std::string& id, const char* bridge, const auto& r, const std::string& also) {
+                auto m = find_cap(bridge);
+                std::string want = !m || !m->supported ? "notSupported" : !m->granted ? "authRequired" : !m->available ? "failed" : "ok";
+                expect(id, kind_of(r) == want && also.empty(),
+                       std::string("expected ") + want + " (manifest " + bridge + "), got " +
+                           (r.ok() ? "ok" : pv::error_text(r.error())) + (also.empty() ? "" : "; " + also));
+            };
+            auto st = p.status();
+            expect_op("provider.status", "system.status", st,
+                      st.ok() && st->provider_version != bridge_version
+                          ? "provider_version \"" + st->provider_version + "\" is not the hello bridge_version"
+                          : "");
+            auto sub = p.subscribe({pv::EventKind::Other}, [](const pv::ProviderEvent&) {});
+            expect_op("provider.events", "events", sub, sub.ok() && !p.unsubscribe(*sub).ok() ? "unsubscribe() failed" : "");
+        } catch (const std::exception& e) {
+            add("provider.no_exceptions", Status::Fail, std::string("an exception crossed the interface: ") + e.what());
+        } catch (...) {
+            add("provider.no_exceptions", Status::Fail, "an exception crossed the interface");
+        }
     }
 
     // An unknown pairing_id is NOT_FOUND and is not a failed authentication (PROTOCOL.md 4.2). With --limits,
