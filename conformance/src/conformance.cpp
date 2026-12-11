@@ -1,0 +1,935 @@
+// SPDX-License-Identifier: MIT
+#include "conformance.hpp"
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <set>
+#include <thread>
+
+#include "nova/protocol.hpp"
+#include "socket_util.hpp"
+
+namespace nova::conformance {
+
+namespace proto = nova::protocol;
+namespace ws = nova::protocol::ws;
+namespace net = nova::detail;
+using nlohmann::json;
+using Clock = std::chrono::steady_clock;
+using ms = std::chrono::milliseconds;
+
+const char* to_string(Status s) {
+    switch (s) {
+        case Status::Pass: return "PASS";
+        case Status::Fail: return "FAIL";
+        case Status::Skip: return "SKIP";
+    }
+    return "?";
+}
+
+std::string parse_url(const std::string& url, Options& o) {
+    const std::string scheme = "ws://";
+    if (url.rfind("wss://", 0) == 0) return "wss:// is not supported: protocol v1 has no TLS";
+    if (url.rfind(scheme, 0) != 0) return "URL must start with ws://";
+    std::string rest = url.substr(scheme.size());
+    auto slash = rest.find('/');
+    std::string hostport = rest.substr(0, slash);
+    o.path = slash == std::string::npos ? "/nova/v1" : rest.substr(slash);
+    std::string port;
+    if (!hostport.empty() && hostport.front() == '[') {  // [IPv6]:port
+        auto close = hostport.find(']');
+        if (close == std::string::npos) return "malformed IPv6 host";
+        o.host = hostport.substr(1, close - 1);
+        if (close + 1 < hostport.size()) {
+            if (hostport[close + 1] != ':') return "malformed host:port";
+            port = hostport.substr(close + 2);
+        }
+    } else {
+        auto colon = hostport.rfind(':');
+        o.host = hostport.substr(0, colon);
+        if (colon != std::string::npos) port = hostport.substr(colon + 1);
+    }
+    if (o.host.empty()) return "missing host";
+    if (!port.empty()) {
+        if (port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos) return "invalid port";
+        long p = std::stol(port);
+        if (p < 1 || p > 65535) return "invalid port";
+        o.port = static_cast<std::uint16_t>(p);
+    }
+    return {};
+}
+
+namespace {
+
+// ------------------------------------------------------------------ raw WebSocket client
+
+class Conn {
+public:
+    enum class Kind { Text, Closed, Timeout };
+
+    ~Conn() {
+        net::shutdown_socket(fd_);
+        net::close_socket(fd_);
+    }
+
+    bool open(const Options& o, ms timeout, std::string& err, const std::string& path_override = {}) {
+        fd_ = net::tcp_connect(o.host, o.port, int(timeout.count()), err);
+        if (fd_ < 0) return false;
+        key_ = ws::make_client_key();
+        std::string req = ws::make_upgrade_request(o.host, o.port, path_override.empty() ? o.path : path_override, key_);
+        if (!net::send_all(fd_, req.data(), req.size())) { err = "send failed"; return false; }
+        std::string buf;
+        auto deadline = Clock::now() + timeout;
+        char tmp[4096];
+        for (;;) {
+            std::size_t consumed = 0;
+            auto st = ws::parse_upgrade_response(buf, key_, consumed, err);
+            if (st == ws::ParseStatus::Ok) {
+                dec_.feed(buf.data() + consumed, buf.size() - consumed);
+                return true;
+            }
+            if (st == ws::ParseStatus::Invalid) return false;
+            int left = int(std::chrono::duration_cast<ms>(deadline - Clock::now()).count());
+            if (left <= 0 || net::wait_readable(fd_, left) != net::WaitResult::Ready) { err = "handshake timeout"; return false; }
+            long n = net::recv_some(fd_, tmp, sizeof tmp);
+            if (n <= 0) { err = "closed during handshake"; return false; }
+            buf.append(tmp, std::size_t(n));
+        }
+    }
+
+    bool send_text(const std::string& text) { return send_bytes(ws::encode_message(ws::Role::Client, ws::Opcode::Text, text)); }
+    bool send_bytes(const std::string& bytes) { return !closed_ && net::send_all(fd_, bytes.data(), bytes.size()); }
+
+    Kind recv(std::string& out, ms timeout) {
+        auto deadline = Clock::now() + timeout;
+        char tmp[16384];
+        for (;;) {
+            ws::Message m;
+            auto st = dec_.next(m);
+            if (st == ws::Decoder::Status::Error) { mark_closed(0); return Kind::Closed; }
+            if (st == ws::Decoder::Status::Message) {
+                switch (m.opcode) {
+                    case ws::Opcode::Text: out = std::move(m.payload); return Kind::Text;
+                    case ws::Opcode::Ping: send_bytes(ws::encode_message(ws::Role::Client, ws::Opcode::Pong, m.payload)); continue;
+                    case ws::Opcode::Pong: ++pongs_; continue;
+                    case ws::Opcode::Close: mark_closed(m.close_code); return Kind::Closed;
+                    default: continue;
+                }
+            }
+            if (closed_) return Kind::Closed;
+            int left = int(std::chrono::duration_cast<ms>(deadline - Clock::now()).count());
+            if (left <= 0) return Kind::Timeout;
+            auto w = net::wait_readable(fd_, left);
+            if (w == net::WaitResult::Timeout) return Kind::Timeout;
+            long n = w == net::WaitResult::Ready ? net::recv_some(fd_, tmp, sizeof tmp) : -1;
+            if (n <= 0) { mark_closed(1006); return Kind::Closed; }
+            dec_.feed(tmp, std::size_t(n));
+        }
+    }
+
+    std::uint16_t close_code() const { return close_code_; }
+    bool closed() const { return closed_; }
+    int pongs() const { return pongs_; }
+
+private:
+    void mark_closed(std::uint16_t code) {
+        if (!closed_ && code != 1006 && code != 0) {
+            auto f = ws::encode_close(ws::Role::Client, ws::close_code::Normal);
+            net::send_all(fd_, f.data(), f.size());
+        }
+        closed_ = true;
+        if (close_code_ == 0) close_code_ = code;
+        net::shutdown_socket(fd_);
+    }
+
+    int fd_ = -1;
+    std::string key_;
+    ws::Decoder dec_{ws::Role::Client};
+    bool closed_ = false;
+    std::uint16_t close_code_ = 0;
+    int pongs_ = 0;
+};
+
+// ------------------------------------------------------------------ sessions
+
+struct Reply {
+    enum Kind { Response, Closed, Timeout, Unsent } kind = Timeout;
+    proto::Response resp;  // valid for Kind::Response
+    json raw;
+    std::uint16_t close_code = 0;
+
+    bool ok() const { return kind == Response && resp.ok; }
+    bool is_error(proto::ErrorCode c) const { return kind == Response && !resp.ok && resp.error.code == c; }
+    std::string describe() const {
+        switch (kind) {
+            case Response:
+                return resp.ok ? std::string("success")
+                               : std::string(proto::to_string(resp.error.code)) + " (" + resp.error.message + ")";
+            case Closed: return "connection closed (code " + std::to_string(close_code) + ")";
+            case Timeout: return "no response (timeout)";
+            case Unsent: return "send failed";
+        }
+        return "?";
+    }
+};
+
+struct Session {
+    Conn conn;
+    json hello;
+    std::string server_nonce;
+    std::optional<proto::Digest256> key;
+    std::uint64_t seq = 0;
+    std::uint64_t next_id = 1;
+    std::vector<proto::Event> events;
+    std::optional<std::uint64_t> last_event_seq;
+};
+
+struct Credentials {
+    std::string device_id, device_secret;
+    proto::ScopeSet granted;
+};
+
+// Placeholder params for probe calls; targets never exist, so a wrongly
+// accepted call has nothing to modify.
+json probe_params(std::string_view method) {
+    const std::string ghost = "conformance-nonexistent";
+    if (method == "auth.devices.revoke") return {{"device_id", ghost}};
+    if (method == "jobs.get" || method == "jobs.cancel") return {{"job_id", ghost}};
+    if (method == "plugins.setEnabled") return {{"id", ghost}, {"enabled", false}};
+    if (method == "events.subscribe" || method == "events.unsubscribe") return {{"events", {"job.*"}}};
+    for (const char* m : {"plugins.getInfo", "plugins.getHealth", "profiles.get", "profiles.apply", "notifications.acknowledge"})
+        if (method == m) return {{"id", ghost}};
+    return json::object();
+}
+
+class Runner {
+public:
+    explicit Runner(const Options& o) : o_(o) {}
+
+    std::vector<CheckResult> run() {
+        transport_and_hello();
+        version_and_errors();
+        auto creds = pairing();
+        if (creds) {
+            auto s = login_checks(*creds);
+            if (s) {
+                integrity(*creds);
+                capabilities_and_scopes(*s, *creds);
+                jobs_and_events(*s, *creds);
+            }
+        } else {
+            for (const char* id : {"login.wrong_proof", "login.foreign_nonce", "login.ok", "system.info_full",
+                                   "mac.valid_request", "seq.gap_accepted", "mac.missing", "mac.tampered",
+                                   "seq.replay", "seq.non_increasing", "capabilities.manifest", "scope.denied",
+                                   "jobs.lifecycle", "events.subscribe"})
+                add(id, Status::Skip, "no device credentials (pairing did not complete)");
+        }
+        if (o_.limits) limits(creds);
+        global_checks();
+        return results_;
+    }
+
+private:
+    // ------------------------------------------------------------ plumbing
+
+    void add(const std::string& id, Status st, const std::string& detail = {}) {
+        results_.push_back({id, st, detail});
+        if (o_.on_result) o_.on_result(results_.back());
+    }
+    void expect(const std::string& id, bool ok, const std::string& detail_if_fail, const std::string& detail_if_ok = {}) {
+        add(id, ok ? Status::Pass : Status::Fail, ok ? detail_if_ok : detail_if_fail);
+    }
+    void expect_error(const std::string& id, const Reply& r, proto::ErrorCode code, const std::string& extra = {}) {
+        expect(id, r.is_error(code), "expected " + std::string(proto::to_string(code)) + ", got " + r.describe() + extra);
+    }
+
+    std::unique_ptr<Session> open(std::string* err_out = nullptr) {
+        auto s = std::make_unique<Session>();
+        std::string err;
+        if (!s->conn.open(o_, o_.timeout, err)) {
+            if (err_out) *err_out = err;
+            return nullptr;
+        }
+        std::string text;
+        if (s->conn.recv(text, o_.timeout) != Conn::Kind::Text) {
+            if (err_out) *err_out = "no hello event";
+            return nullptr;
+        }
+        observe(*s, text);
+        s->hello = json::parse(text, nullptr, false);
+        if (s->hello.is_object() && s->hello.value("event", "") == "hello" && s->hello.contains("payload") &&
+            s->hello["payload"].is_object())
+            s->server_nonce = s->hello["payload"].value("server_nonce", "");
+        return s;
+    }
+
+    // Validates every server message; records events.
+    void observe(Session& s, const std::string& text) {
+        auto d = proto::decode_server_message(text);
+        if (!d) {
+            violations_.push_back("undecodable server message (" + d.error.message + "): " + text.substr(0, 160));
+            return;
+        }
+        if (auto* e = std::get_if<proto::Event>(&*d.value)) {
+            if (s.last_event_seq && e->seq <= *s.last_event_seq)
+                seq_violations_.push_back(e->event + " seq " + std::to_string(e->seq) + " after " +
+                                          std::to_string(*s.last_event_seq));
+            s.last_event_seq = e->seq;
+            if (e->event.rfind("job.", 0) == 0 && !proto::job_from_json(e->payload))
+                violations_.push_back(e->event + " payload is not a valid job object");
+            s.events.push_back(*e);
+        } else {
+            const auto& r = std::get<proto::Response>(*d.value);
+            if (!r.ok && proto::is_wire_code(r.error.code) && r.error.retryable != proto::default_retryable(r.error.code))
+                retry_violations_.insert(std::string(proto::to_string(r.error.code)) + " retryable=" +
+                                         (r.error.retryable ? "true" : "false"));
+            if (!r.ok) ++errors_seen_;
+        }
+    }
+
+    // Sends `text` and waits for the response with `id` (nullopt: "id":null).
+    Reply send_wait(Session& s, const std::string& text, const std::optional<std::string>& id) {
+        Reply r;
+        if (!s.conn.send_text(text)) {
+            r.kind = Reply::Unsent;
+            return r;
+        }
+        return wait_for(s, id);
+    }
+
+    Reply wait_for(Session& s, const std::optional<std::string>& id, std::optional<ms> timeout = std::nullopt) {
+        Reply r;
+        auto deadline = Clock::now() + timeout.value_or(o_.timeout);
+        for (;;) {
+            auto left = std::chrono::duration_cast<ms>(deadline - Clock::now());
+            if (left.count() <= 0) { r.kind = Reply::Timeout; return r; }
+            std::string text;
+            auto k = s.conn.recv(text, left);
+            if (k == Conn::Kind::Closed) { r.kind = Reply::Closed; r.close_code = s.conn.close_code(); return r; }
+            if (k == Conn::Kind::Timeout) { r.kind = Reply::Timeout; return r; }
+            observe(s, text);
+            auto d = proto::decode_server_message(text);
+            if (!d) continue;
+            auto* resp = std::get_if<proto::Response>(&*d.value);
+            if (!resp || resp->id != id) continue;
+            r.kind = Reply::Response;
+            r.resp = *resp;
+            r.raw = json::parse(text, nullptr, false);
+            return r;
+        }
+    }
+
+    std::string build(Session& s, proto::Request req, bool sign = true) {
+        if (req.id.empty()) req.id = "k-" + std::to_string(s.next_id++);
+        if (s.key && sign) return proto::sign_request(req, ++s.seq, *s.key);
+        return proto::encode(req);
+    }
+
+    Reply call(Session& s, const std::string& method, json params = json::object(),
+               std::optional<std::string> idempotency_key = std::nullopt) {
+        proto::Request req;
+        req.id = "k-" + std::to_string(s.next_id++);
+        req.method = method;
+        req.params = std::move(params);
+        req.idempotency_key = std::move(idempotency_key);
+        std::string id = req.id;
+        return send_wait(s, build(s, req), id);
+    }
+
+    std::optional<proto::Digest256> do_login(Session& s, const Credentials& c, Reply* out = nullptr) {
+        std::string cn = proto::generate_nonce();
+        auto proof = proto::login_proof(c.device_secret, s.server_nonce, cn);
+        if (!proof) return std::nullopt;
+        auto r = call(s, "auth.login", {{"device_id", c.device_id}, {"client_nonce", cn}, {"proof", *proof}});
+        if (out) *out = r;
+        if (!r.ok()) return std::nullopt;
+        s.key = proto::derive_session_key(c.device_secret, s.server_nonce, cn);
+        s.seq = 0;
+        return s.key;
+    }
+
+    std::unique_ptr<Session> logged_in(const Credentials& c, std::string* why = nullptr) {
+        std::string err;
+        auto s = open(&err);
+        Reply r;
+        if (!s) {
+            if (why) *why = "connect: " + err;
+            return nullptr;
+        }
+        if (!do_login(*s, c, &r)) {
+            if (why) *why = "login failed: " + r.describe();
+            return nullptr;
+        }
+        return s;
+    }
+
+    // ------------------------------------------------------------ checks
+
+    void transport_and_hello() {
+        std::string err;
+        auto s = std::make_unique<Session>();
+        if (!s->conn.open(o_, o_.timeout, err)) {
+            add("transport.upgrade", Status::Fail, err);
+            fatal_ = true;
+            return;
+        }
+        add("transport.upgrade", Status::Pass);
+        std::string text;
+        auto k = s->conn.recv(text, o_.timeout);
+        json h = k == Conn::Kind::Text ? json::parse(text, nullptr, false) : json();
+        expect("hello.first_message", h.is_object() && h.value("type", "") == "event" && h.value("event", "") == "hello",
+               k == Conn::Kind::Text ? "first message is not a hello event: " + text.substr(0, 120)
+                                     : "no message after the upgrade");
+        if (!h.is_object()) return;
+        observe(*s, text);
+        auto ev = proto::event_from_json(h);
+        std::string why;
+        if (!ev) why = ev.error.message;
+        else if (!proto::parse_version_major(h.value("version", "")) || *proto::parse_version_major(h["version"].get<std::string>()) != 1)
+            why = "version is not 1.x";
+        else if (!proto::parse_version_major(ev.value->schema)) why = "schema is not major.minor";
+        else if (ev.value->ts.size() < 20 || ev.value->ts.back() != 'Z' || ev.value->ts[10] != 'T') why = "ts is not ISO-8601 UTC";
+        expect("hello.envelope", why.empty(), why);
+
+        const json p = h.value("payload", json::object());
+        why.clear();
+        if (!proto::is_lower_hex(p.value("server_nonce", ""), 32)) why = "server_nonce is not 32 lowercase hex";
+        else if (!p.contains("bridge_version") || !p["bridge_version"].is_string()) why = "bridge_version missing";
+        else if (!p.contains("provider") || !p["provider"].is_string()) why = "provider missing";
+        else if (!p.contains("protocol_versions") || !p["protocol_versions"].is_array() ||
+                 std::none_of(p["protocol_versions"].begin(), p["protocol_versions"].end(), [](const json& v) {
+                     return v.is_string() && proto::parse_version_major(v.get<std::string>()) == 1;
+                 }))
+            why = "protocol_versions does not list a 1.x version";
+        expect("hello.payload", why.empty(), why);
+
+        auto s2 = open();
+        expect("hello.nonce_fresh", s2 && !s2->server_nonce.empty() && s2->server_nonce != p.value("server_nonce", ""),
+               "two connections received the same server_nonce (or no second hello)");
+
+        s->conn.send_bytes(ws::encode_frame(ws::Opcode::Ping, "nova", true, ws::MaskKey{1, 2, 3, 4}));
+        s->conn.recv(text, ms(1000));  // pongs are consumed inside recv
+        expect("transport.ping_pong", s->conn.pongs() > 0, "no pong for a ping (RFC 6455 5.5.2)");
+    }
+
+    void version_and_errors() {
+        if (fatal_) return;
+        auto s = open();
+        if (!s) return;
+        auto raw = [&](const std::string& text, const std::optional<std::string>& id) { return send_wait(*s, text, id); };
+        const std::string hdr = R"({"protocol":"nova.bridge",)";
+
+        auto r = raw(hdr + R"("version":"1.9","id":"v-minor","method":"system.getInfo","params":{}})", "v-minor");
+        expect("version.minor_accepted", r.ok(), "a 1.x minor must be accepted, got " + r.describe());
+
+        r = raw(hdr + R"("version":"2.0","id":"v-major","method":"system.getInfo","params":{}})", "v-major");
+        expect_error("version.unsupported_major", r, proto::ErrorCode::UnsupportedVersion);
+
+        r = raw("{garbage", std::nullopt);
+        expect("errors.malformed_json", r.is_error(proto::ErrorCode::InvalidRequest),
+               "expected INVALID_REQUEST with \"id\":null, got " + r.describe());
+
+        r = raw(hdr + R"("version":"1.0","id":"e-env","params":{}})", "e-env");
+        auto r2 = raw(hdr + R"("version":"1.0","id":"e-params","method":"system.getInfo","params":[1]})", "e-params");
+        expect("errors.invalid_envelope",
+               r.is_error(proto::ErrorCode::InvalidRequest) && r2.is_error(proto::ErrorCode::InvalidRequest),
+               "missing method -> " + r.describe() + "; params not an object -> " + r2.describe());
+
+        r = call(*s, "nosuch.method");
+        expect_error("errors.unknown_method", r, proto::ErrorCode::MethodNotFound);
+
+        r = call(*s, "system.getStatus");
+        auto r3 = call(*s, "events.subscribe", {{"events", {"job.*"}}});
+        expect("errors.unauthenticated",
+               r.is_error(proto::ErrorCode::Unauthenticated) && r3.is_error(proto::ErrorCode::Unauthenticated),
+               "pre-login system.getStatus -> " + r.describe() + "; events.subscribe -> " + r3.describe());
+
+        r = call(*s, "system.getInfo");
+        std::string why;
+        if (!r.ok()) why = r.describe();
+        else if (!r.resp.result.is_object() || !r.resp.result.contains("bridge_version") ||
+                 !r.resp.result.contains("protocol_version") || !r.resp.result.contains("platform"))
+            why = "missing bridge_version/protocol_version/platform";
+        else if (r.resp.result.contains("firmware") || r.resp.result.contains("provider"))
+            why = "pre-login result must not include firmware/provider";
+        expect("system.info_prelogin_reduced", why.empty(), why);
+
+        // Oversized single frame (limit 256 KiB): close 1009 or PAYLOAD_TOO_LARGE.
+        auto big = open();
+        if (!big) return;
+        std::string pad(proto::kMaxMessageBytes + 4096, 'x');
+        r = send_wait(*big, hdr + R"("version":"1.0","id":"big","method":"system.getInfo","params":{"pad":")" + pad + "\"}}", "big");
+        bool ok = (r.kind == Reply::Closed && r.close_code == ws::close_code::MessageTooBig) ||
+                  r.is_error(proto::ErrorCode::PayloadTooLarge);
+        expect("errors.oversized", ok, "expected close 1009 or PAYLOAD_TOO_LARGE, got " + r.describe(),
+               r.kind == Reply::Closed ? "closed with 1009" : "PAYLOAD_TOO_LARGE");
+    }
+
+    std::optional<Credentials> pairing() {
+        if (fatal_) return std::nullopt;
+        auto s = open();
+        if (!s) return std::nullopt;
+        auto requested = proto::default_scopes(proto::ClientKind::Desktop);
+        std::string cn = proto::generate_nonce();
+        auto r = call(*s, "auth.pair.begin",
+                      {{"client_name", "nova-conformance"}, {"client_kind", "desktop"},
+                       {"requested_scopes", requested.to_strings()}, {"client_nonce", cn}});
+        std::string pairing_id;
+        if (r.ok() && r.resp.result.is_object() && r.resp.result.value("pairing_id", "") != "" &&
+            r.resp.result.contains("expires_in_ms") && r.resp.result["expires_in_ms"].is_number_integer() &&
+            r.resp.result["expires_in_ms"].get<long long>() > 0)
+            pairing_id = r.resp.result["pairing_id"].get<std::string>();
+        expect("pairing.begin", !pairing_id.empty(), "expected {pairing_id, expires_in_ms>0}, got " + r.describe() +
+                                                         (r.ok() ? " " + r.resp.result.dump() : ""));
+        if (pairing_id.empty()) return std::nullopt;
+
+        if (auto other = open()) {
+            auto r2 = call(*other, "auth.pair.begin",
+                           {{"client_name", "nova-conformance-2"}, {"client_kind", "tv"},
+                            {"requested_scopes", json::array()}, {"client_nonce", proto::generate_nonce()}});
+            expect_error("pairing.single_pending", r2, proto::ErrorCode::Conflict);
+        }
+
+        r = call(*s, "auth.pair.complete", {{"pairing_id", pairing_id}, {"proof", std::string(64, '0')}});
+        expect_error("pairing.wrong_proof", r, proto::ErrorCode::Unauthenticated);
+
+        auto code = o_.get_pairing_code ? o_.get_pairing_code() : std::nullopt;
+        if (!code) {
+            add("pairing.complete", Status::Skip, "no pairing code available");
+            return std::nullopt;
+        }
+        r = call(*s, "auth.pair.complete",
+                 {{"pairing_id", pairing_id}, {"proof", proto::pairing_proof(*code, pairing_id, cn)}});
+        Credentials c;
+        std::string why;
+        if (!r.ok()) {
+            why = r.describe();
+        } else {
+            const json& res = r.resp.result;
+            c.device_id = res.value("device_id", "");
+            c.device_secret = res.value("device_secret", "");
+            std::vector<std::string> names;
+            if (res.contains("granted_scopes") && res["granted_scopes"].is_array())
+                for (const auto& n : res["granted_scopes"]) names.push_back(n.is_string() ? n.get<std::string>() : "?");
+            auto granted = proto::ScopeSet::from_strings(names);
+            if (c.device_id.empty()) why = "device_id missing";
+            else if (!proto::is_lower_hex(c.device_secret, 64)) why = "device_secret is not 64 lowercase hex";
+            else if (!granted) why = "granted_scopes missing or contains unknown scopes";
+            else if (!requested.contains(*granted)) why = "granted more scopes than requested";
+            else c.granted = *granted;
+        }
+        expect("pairing.complete", why.empty(), why);
+        if (!why.empty()) return std::nullopt;
+        return c;
+    }
+
+    std::unique_ptr<Session> login_checks(const Credentials& c) {
+        auto a = open(), b = open();
+        if (!a || !b) return nullptr;
+        std::string cn = proto::generate_nonce();
+        auto r = call(*a, "auth.login", {{"device_id", c.device_id}, {"client_nonce", cn}, {"proof", std::string(64, 'f')}});
+        expect_error("login.wrong_proof", r, proto::ErrorCode::Unauthenticated);
+        // A proof computed for another connection's server_nonce must not work here.
+        auto foreign = *proto::login_proof(c.device_secret, a->server_nonce, cn);
+        r = call(*b, "auth.login", {{"device_id", c.device_id}, {"client_nonce", cn}, {"proof", foreign}});
+        expect_error("login.foreign_nonce", r, proto::ErrorCode::Unauthenticated);
+
+        auto s = open();
+        if (!s) return nullptr;
+        if (!do_login(*s, c, &r)) {
+            add("login.ok", Status::Fail, r.describe());
+            return nullptr;
+        }
+        const json& res = r.resp.result;
+        std::string why;
+        std::vector<std::string> names;
+        if (res.contains("granted_scopes") && res["granted_scopes"].is_array())
+            for (const auto& n : res["granted_scopes"]) names.push_back(n.is_string() ? n.get<std::string>() : "?");
+        if (!res.contains("session_expires_in_ms") || !res["session_expires_in_ms"].is_number_integer() ||
+            res["session_expires_in_ms"].get<long long>() <= 0)
+            why = "session_expires_in_ms missing or not positive";
+        else if (ScopeSetOr(names) != c.granted) why = "granted_scopes differ from the pairing result";
+        else if (!res.contains("capabilities") || !res["capabilities"].is_array())
+            why = "capabilities is not an array of Capability (PROTOCOL.md 4.3)";
+        expect("login.ok", why.empty(), why);
+        if (res.contains("capabilities")) login_manifest_ = res["capabilities"];
+
+        r = call(*s, "system.getInfo");
+        why.clear();
+        if (!r.ok()) why = r.describe();
+        else if (!r.resp.result.contains("provider") || !r.resp.result["provider"].is_object() ||
+                 !r.resp.result["provider"].contains("id"))
+            why = "logged-in result lacks provider{id,name,version}";
+        else if (!r.resp.result["platform"].is_string() ||
+                 !std::set<std::string>{"ps4", "ps5", "host"}.count(r.resp.result["platform"].get<std::string>()))
+            why = "platform must be ps4|ps5|host";
+        expect("system.info_full", why.empty(), why);
+        return s;
+    }
+
+    static proto::ScopeSet ScopeSetOr(const std::vector<std::string>& names) {
+        return proto::ScopeSet::from_strings(names).value_or(proto::ScopeSet(~0u));
+    }
+
+    void integrity(const Credentials& c) {
+        std::string why;
+        // Valid MAC, then a gap in seq (strictly increasing allows gaps).
+        if (auto s = logged_in(c, &why)) {
+            auto r = call(*s, "system.getStatus");
+            expect("mac.valid_request", r.ok(), "signed request rejected: " + r.describe());
+            proto::Request req;
+            req.method = "system.getStatus";
+            req.id = "gap";
+            s->seq += 5;
+            r = send_wait(*s, build(*s, req), "gap");
+            expect("seq.gap_accepted", r.ok(), "seq is 'strictly increasing', gaps must be accepted; got " + r.describe());
+        } else {
+            add("mac.valid_request", Status::Fail, why);
+        }
+
+        auto expect_replay = [&](const std::string& id, auto make_bad) {
+            std::string w;
+            auto s = logged_in(c, &w);
+            if (!s) return add(id, Status::Fail, w);
+            auto first = call(*s, "system.getStatus");
+            if (!first.ok()) return add(id, Status::Fail, "setup request failed: " + first.describe());
+            std::string bad = make_bad(*s);
+            auto r = send_wait(*s, bad, json::parse(bad)["id"].get<std::string>());
+            bool replay = r.is_error(proto::ErrorCode::ReplayDetected);
+            bool closed = false;
+            if (replay) {
+                auto after = wait_for(*s, std::string("never"), ms(2000));
+                closed = after.kind == Reply::Closed;
+            }
+            expect(id, replay && closed,
+                   replay ? "REPLAY_DETECTED but the connection stayed open (PROTOCOL.md 4.3: it closes)"
+                          : "expected REPLAY_DETECTED, got " + r.describe());
+        };
+        expect_replay("mac.missing", [&](Session& s) {
+            proto::Request req;
+            req.id = "unsigned";
+            req.method = "system.getStatus";
+            return build(s, req, /*sign=*/false);
+        });
+        expect_replay("mac.tampered", [&](Session& s) {
+            proto::Request req;
+            req.id = "tampered";
+            req.method = "system.getStatus";
+            std::string t = build(s, req);
+            auto pos = t.find("\"id\":\"tampered\"");
+            t.replace(pos, 15, "\"id\":\"tampereD\"");
+            return t;
+        });
+        std::string replayed;
+        expect_replay("seq.replay", [&](Session& s) {
+            proto::Request req;
+            req.id = "replayed";
+            req.method = "system.getStatus";
+            replayed = build(s, req);
+            s.conn.send_text(replayed);  // first copy is valid
+            wait_for(s, std::string("replayed"));
+            return replayed;  // exact replay
+        });
+        expect_replay("seq.non_increasing", [&](Session& s) {
+            proto::Request req;
+            req.id = "stale";
+            req.method = "system.getStatus";
+            return proto::sign_request(req, s.seq, *s.key);  // same seq as the last accepted request
+        });
+    }
+
+    void capabilities_and_scopes(Session& s, const Credentials& c) {
+        auto r = call(s, "system.getCapabilities");
+        std::vector<proto::Capability> caps;
+        std::string why;
+        if (!r.ok()) why = r.describe();
+        else if (!r.resp.result.is_object() || !r.resp.result.contains("capabilities") || !r.resp.result["capabilities"].is_array())
+            why = "result must be {capabilities:[...]}";
+        else
+            for (const auto& j : r.resp.result["capabilities"]) {
+                auto cap = proto::capability_from_json(j);
+                if (!cap) {
+                    why = "malformed capability: " + j.dump().substr(0, 160);
+                    break;
+                }
+                caps.push_back(*cap);
+            }
+        expect("capabilities.manifest", why.empty(), why, std::to_string(caps.size()) + " capabilities");
+        if (!why.empty()) return;
+        caps_ = caps;
+
+        std::vector<std::string> bad;
+        for (const auto& cap : caps) {
+            bool should = !cap.permission_required || c.granted.has(*cap.permission_required);
+            if (cap.granted != should) bad.push_back(cap.id);
+        }
+        expect("capabilities.granted_matches_scopes", bad.empty(), "granted inconsistent with session scopes for: " + join(bad));
+        bad.clear();
+        for (const auto& cap : caps)
+            if (!cap.supported && cap.available) bad.push_back(cap.id);
+        expect("capabilities.unsupported_not_available", bad.empty(), "supported=false but available=true: " + join(bad));
+        std::set<std::string> a, b;
+        for (const auto& cap : caps) a.insert(cap.id);
+        if (login_manifest_.is_array())
+            for (const auto& j : login_manifest_) b.insert(j.value("id", ""));
+        expect("capabilities.login_manifest_matches", a == b, "login manifest ids differ from system.getCapabilities");
+
+        // Methods whose capability is unsupported / unavailable must say so (never a fake success).
+        auto probe = [&](const std::string& id, auto pred, proto::ErrorCode code) {
+            std::vector<std::string> tried, wrong;
+            for (const auto& m : proto::all_methods()) {
+                if (m.capability.empty() || (m.scope && !c.granted.has(*m.scope))) continue;
+                auto cap = find_cap(std::string(m.capability));
+                if (!cap || !pred(*cap)) continue;
+                auto rr = call(s, std::string(m.name), probe_params(m.name));
+                tried.push_back(std::string(m.name));
+                if (!rr.is_error(code)) wrong.push_back(std::string(m.name) + " -> " + rr.describe());
+                if (tried.size() >= 4) break;
+            }
+            if (tried.empty()) return add(id, Status::Skip, "no capability in that state in the manifest");
+            expect(id, wrong.empty(), join(wrong), "probed " + join(tried));
+        };
+        probe("capabilities.unsupported_rejected", [](const proto::Capability& k) { return !k.supported; },
+              proto::ErrorCode::CapabilityUnsupported);
+        probe("capabilities.unavailable_rejected", [](const proto::Capability& k) { return k.supported && !k.available; },
+              proto::ErrorCode::CapabilityUnavailable);
+
+        // Scope denial with a harmless target (nothing exists to modify if the server wrongly allows it).
+        for (const char* m : {"auth.devices.list", "auth.devices.revoke", "jobs.cancel", "plugins.setEnabled", "profiles.apply"}) {
+            const auto* mi = proto::find_method(m);
+            if (!mi || !mi->scope || c.granted.has(*mi->scope)) continue;
+            auto cap = find_cap(std::string(mi->capability));
+            if (!cap || !cap->supported || !cap->available) continue;
+            auto rr = call(s, m, probe_params(m));
+            expect_error("scope.denied", rr, proto::ErrorCode::PermissionDenied,
+                         std::string(" for ") + m + " without " + std::string(proto::to_string(*mi->scope)));
+            return;
+        }
+        add("scope.denied", Status::Skip, "no supported+available capability needs a scope this device lacks");
+    }
+
+    std::optional<proto::Capability> find_cap(const std::string& id) const {
+        for (const auto& c : caps_)
+            if (c.id == id) return c;
+        return std::nullopt;
+    }
+    bool usable(const std::string& id) const {
+        auto c = find_cap(id);
+        return c && c->usable();
+    }
+
+    // Waits for a job's terminal event; returns the last job state seen in events.
+    std::optional<proto::Job> wait_job(Session& s, const std::string& job_id) {
+        auto deadline = Clock::now() + o_.job_timeout;
+        std::size_t seen = 0;
+        while (Clock::now() < deadline) {
+            for (; seen < s.events.size(); ++seen) {
+                const auto& e = s.events[seen];
+                if (e.correlation_id != job_id) continue;
+                auto j = proto::job_from_json(e.payload);
+                if (j && proto::is_terminal(j->state)) return j;
+            }
+            wait_for(s, std::string("never"), ms(100));
+            if (s.conn.closed()) break;
+        }
+        return std::nullopt;
+    }
+
+    void jobs_and_events(Session& s, const Credentials& c) {
+        if (!usable("events")) {
+            add("events.subscribe", Status::Skip, "capability events not usable");
+        } else {
+            auto r = call(s, "events.subscribe", {{"events", {"job.*"}}});
+            expect("events.subscribe", r.ok(), r.describe());
+            r = call(s, "events.subscribe", {{"events", {"not a pattern"}}});
+            expect_error("events.invalid_pattern", r, proto::ErrorCode::InvalidRequest);
+        }
+        if (!usable("diagnostics") || !usable("jobs") || !usable("events")) {
+            add("jobs.lifecycle", Status::Skip, "capabilities diagnostics/jobs/events not all usable");
+            return;
+        }
+        auto r = call(s, "diagnostics.getReport", json::object(), std::string("conformance-") + proto::random_hex(4));
+        auto job = r.ok() ? proto::job_from_json(r.resp.result) : std::nullopt;
+        expect("jobs.start", job.has_value(), "diagnostics.getReport must return a Job: " + r.describe());
+        if (!job) return;
+        auto done = wait_job(s, job->job_id);
+        std::string why;
+        if (!done) why = "no terminal job.* event within the job timeout";
+        else {
+            std::vector<std::string> names;
+            for (const auto& e : s.events)
+                if (e.correlation_id == job->job_id) names.push_back(e.event);
+            std::string expected_last = done->state == proto::JobState::Completed ? "job.completed"
+                                        : done->state == proto::JobState::Failed  ? "job.failed"
+                                                                                  : "job.cancelled";
+            if (names.empty() || names.back() != expected_last) why = "event sequence: " + join(names);
+        }
+        expect("jobs.lifecycle", why.empty(), why);
+
+        r = call(s, "jobs.get", {{"job_id", job->job_id}});
+        auto got = r.ok() ? proto::job_from_json(r.resp.result) : std::nullopt;
+        expect("jobs.get", got && done && got->state == done->state,
+               "jobs.get must return the job in its final state: " + r.describe());
+        r = call(s, "jobs.get", {{"job_id", "conformance-nonexistent"}});
+        expect_error("jobs.unknown", r, proto::ErrorCode::NotFound);
+
+        std::string key = "conformance-idem-" + proto::random_hex(4);
+        auto r1 = call(s, "diagnostics.getReport", json::object(), key);
+        auto r2 = call(s, "diagnostics.getReport", json::object(), key);
+        auto j1 = r1.ok() ? proto::job_from_json(r1.resp.result) : std::nullopt;
+        auto j2 = r2.ok() ? proto::job_from_json(r2.resp.result) : std::nullopt;
+        expect("jobs.idempotency", j1 && j2 && j1->job_id == j2->job_id,
+               "same idempotency_key must return the same job (PROTOCOL.md 7): " + r1.describe() + " / " + r2.describe());
+
+        if (!c.granted.has(proto::Scope::ManageJobs)) {
+            add("jobs.cancel", Status::Skip, "device lacks MANAGE_JOBS");
+        } else {
+            if (done) {
+                r = call(s, "jobs.cancel", {{"job_id", job->job_id}});
+                expect_error("jobs.cancel_finished", r, proto::ErrorCode::Conflict);
+            }
+            r = call(s, "diagnostics.getReport", json::object(), "conformance-cancel-" + proto::random_hex(4));
+            auto j = r.ok() ? proto::job_from_json(r.resp.result) : std::nullopt;
+            if (!j) {
+                add("jobs.cancel", Status::Fail, "could not start a job: " + r.describe());
+            } else {
+                r = call(s, "jobs.cancel", {{"job_id", j->job_id}});
+                if (r.is_error(proto::ErrorCode::Conflict)) {
+                    add("jobs.cancel", Status::Skip, "job finished before it could be cancelled");
+                } else {
+                    auto cj = r.ok() ? proto::job_from_json(r.resp.result) : std::nullopt;
+                    auto fin = wait_job(s, j->job_id);
+                    expect("jobs.cancel", cj && cj->state == proto::JobState::Cancelled && fin &&
+                                              fin->state == proto::JobState::Cancelled,
+                           "expected state cancelled and a job.cancelled event: " + r.describe());
+                }
+            }
+        }
+
+        r = call(s, "events.unsubscribe", {{"events", {"job.*"}}});
+        if (!r.ok()) return add("events.unsubscribe", Status::Fail, r.describe());
+        std::size_t before = s.events.size();
+        auto r3 = call(s, "diagnostics.getReport", json::object(), "conformance-unsub-" + proto::random_hex(4));
+        wait_for(s, std::string("never"), ms(1500));
+        std::size_t job_events = 0;
+        for (std::size_t i = before; i < s.events.size(); ++i) job_events += s.events[i].event.rfind("job.", 0) == 0;
+        expect("events.unsubscribe", r3.ok() && job_events == 0,
+               std::to_string(job_events) + " job.* events after unsubscribe (" + r3.describe() + ")");
+    }
+
+    void limits(const std::optional<Credentials>& creds) {
+        if (fatal_) return;
+        const std::string hdr = R"({"protocol":"nova.bridge","version":"1.0","method":"system.getInfo",)";
+        // Frame size: just under the limit is accepted, just over is refused.
+        if (auto s = open()) {
+            std::size_t overhead = hdr.size() + 64;
+            std::string under(proto::kMaxMessageBytes - overhead, 'x');
+            auto r = send_wait(*s, hdr + R"("id":"under","params":{"pad":")" + under + "\"}}", "under");
+            auto s2 = open();
+            Reply r2;
+            if (s2) r2 = send_wait(*s2, hdr + R"("id":"over","params":{"pad":")" + std::string(proto::kMaxMessageBytes + 1, 'x') + "\"}}", "over");
+            bool over_ok = (r2.kind == Reply::Closed && r2.close_code == ws::close_code::MessageTooBig) ||
+                           r2.is_error(proto::ErrorCode::PayloadTooLarge);
+            expect("limits.frame_size", r.ok() && over_ok,
+                   "just under 256 KiB -> " + r.describe() + "; just over -> " + r2.describe());
+        }
+        // Pipelining within the rate-limit burst: every request is answered.
+        if (auto s = open()) {
+            std::set<std::string> want;
+            for (int i = 0; i < 30; ++i) {
+                std::string id = "p" + std::to_string(i);
+                want.insert(id);
+                s->conn.send_text(hdr + R"("id":")" + id + R"(","params":{}})");
+            }
+            auto deadline = Clock::now() + o_.timeout;
+            while (!want.empty() && Clock::now() < deadline) {
+                std::string text;
+                if (s->conn.recv(text, ms(200)) != Conn::Kind::Text) continue;
+                observe(*s, text);
+                auto j = json::parse(text, nullptr, false);
+                if (j.is_object() && j.contains("id") && j["id"].is_string()) want.erase(j["id"].get<std::string>());
+            }
+            expect("limits.pipelining", want.empty(), std::to_string(want.size()) + " of 30 pipelined requests unanswered");
+        }
+        add("limits.in_flight", Status::Skip,
+            "not observable black-box: no protocol method is slow on demand and the rate-limit burst (40) is below "
+            "the in-flight limit (64); PROTOCOL.md also does not state the server's answer above 64");
+        // Request rate: 20/s, burst 40.
+        if (auto s = open()) {
+            for (int i = 0; i < 60; ++i)
+                s->conn.send_text(hdr + R"("id":"r)" + std::to_string(i) + R"(","params":{}})");
+            int limited = 0, answered = 0;
+            long long retry_after = -1;
+            auto deadline = Clock::now() + o_.timeout;
+            while (answered < 60 && Clock::now() < deadline) {
+                std::string text;
+                if (s->conn.recv(text, ms(200)) != Conn::Kind::Text) continue;
+                observe(*s, text);
+                auto j = json::parse(text, nullptr, false);
+                if (!j.is_object() || !j.contains("id")) continue;
+                ++answered;
+                if (j.value("status", "") == "error" && j["error"].value("code", "") == "RATE_LIMITED") {
+                    ++limited;
+                    const json& d = j["error"].value("details", json::object());
+                    if (d.contains("retry_after_ms") && d["retry_after_ms"].is_number_integer())
+                        retry_after = d["retry_after_ms"].get<long long>();
+                }
+            }
+            std::this_thread::sleep_for(ms(std::clamp<long long>(retry_after, 0, 5000) + 1100));
+            auto again = call(*s, "system.getInfo");
+            expect("limits.rate", limited > 0 && retry_after >= 0 && again.ok(),
+                   "60 requests at once: " + std::to_string(limited) + " RATE_LIMITED, retry_after_ms=" +
+                       std::to_string(retry_after) + ", after waiting: " + again.describe(),
+                   std::to_string(limited) + " of 60 rate limited");
+        }
+        // Failed logins: 5 per minute per address, then RATE_LIMITED. Run last: it blocks logins for a minute.
+        if (!creds) return add("limits.failed_logins", Status::Skip, "no device credentials");
+        int attempt = 0;
+        bool limited = false;
+        std::string last;
+        for (; attempt < 7 && !limited; ++attempt) {
+            auto s = open();
+            if (!s) break;
+            auto r = call(*s, "auth.login", {{"device_id", creds->device_id}, {"client_nonce", proto::generate_nonce()},
+                                             {"proof", std::string(64, 'e')}});
+            limited = r.is_error(proto::ErrorCode::RateLimited);
+            last = r.describe();
+        }
+        expect("limits.failed_logins", limited,
+               "no RATE_LIMITED after " + std::to_string(attempt) + " further failed logins (last: " + last + ")",
+               "RATE_LIMITED on attempt " + std::to_string(attempt) +
+                   " (earlier checks made 2 failed logins and 1 failed pairing proof)");
+    }
+
+    void global_checks() {
+        if (fatal_) return;
+        expect("envelope.server_messages", violations_.empty(),
+               std::to_string(violations_.size()) + " invalid message(s), first: " + (violations_.empty() ? "" : violations_[0]));
+        expect("events.seq_monotonic", seq_violations_.empty(), join(seq_violations_));
+        std::vector<std::string> rv(retry_violations_.begin(), retry_violations_.end());
+        expect("errors.retryable_flags", rv.empty(), "retryable differs from PROTOCOL.md 3: " + join(rv),
+               std::to_string(errors_seen_) + " error responses checked");
+    }
+
+    static std::string join(const std::vector<std::string>& v) {
+        std::string out;
+        for (const auto& s : v) out += (out.empty() ? "" : ", ") + s;
+        return out;
+    }
+
+    const Options& o_;
+    std::vector<CheckResult> results_;
+    bool fatal_ = false;
+    json login_manifest_;
+    std::vector<proto::Capability> caps_;
+    std::vector<std::string> violations_, seq_violations_;
+    std::set<std::string> retry_violations_;
+    int errors_seen_ = 0;
+};
+
+}  // namespace
+
+std::vector<CheckResult> run(const Options& options) { return Runner(options).run(); }
+
+}  // namespace nova::conformance

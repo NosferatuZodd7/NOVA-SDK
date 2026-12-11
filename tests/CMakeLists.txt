@@ -51,3 +51,17 @@ if(TARGET nova_mock_bridge)
     set_tests_properties(contract.schemas PROPERTIES FIXTURES_REQUIRED contract_messages SKIP_RETURN_CODE 77)
   endif()
 endif()
+
+if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_FOUND)
+  set(_runner ${PROJECT_SOURCE_DIR}/conformance/run_with_bridge.py)
+  add_test(NAME conformance.mock
+           COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --limits
+                   -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100)
+  # The tool must report failures: a wrong pairing code fails pairing.complete and exits non-zero.
+  add_test(NAME conformance.detects_failure
+           COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --code 000000
+                   -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --pairing-code 123456)
+  set_tests_properties(conformance.mock PROPERTIES TIMEOUT 180)
+  set_tests_properties(conformance.detects_failure PROPERTIES TIMEOUT 60
+                       PASS_REGULAR_EXPRESSION "FAIL pairing.complete")
+endif()

@@ -15,6 +15,7 @@ What is in this repository:
 | `capi/` | `nova::c`, `nova::c_static` | Stable C ABI (`nova/nova_c.h`) for other languages. |
 | `mock_bridge/` | `nova::mock_bridge`, `nova-mock-bridge` | Mock Bridge implementing the server side of the protocol from JSON fixtures (`fixtures/`). For tests and for app development without a console. |
 | `protocol/schemas/` | | JSON Schemas (draft 2020-12) of the wire messages. |
+| `conformance/` | `nova-conformance` | CLI that checks any Bridge against PROTOCOL.md, one PASS/FAIL/SKIP line per check. |
 
 Status: **0.1.0, unreleased**. Everything here is tested against the mock
 Bridge only. Nothing has been validated on console hardware.
@@ -32,8 +33,9 @@ ctest --test-dir build --output-on-failure
 ```
 
 Options: `NOVA_BUILD_CLIENT`, `NOVA_BUILD_C_API`, `NOVA_BUILD_MOCK_BRIDGE`,
-`NOVA_BUILD_TESTS`, `NOVA_BUILD_EXAMPLES`, `NOVA_INSTALL` (the last four default
-to ON only when this is the top-level project), `NOVA_WARNINGS_AS_ERRORS`.
+`NOVA_BUILD_CONFORMANCE`, `NOVA_BUILD_TESTS`, `NOVA_BUILD_EXAMPLES`,
+`NOVA_INSTALL` (the last five default to ON only when this is the top-level
+project), `NOVA_WARNINGS_AS_ERRORS`.
 
 ### Using it from another CMake project
 
@@ -89,6 +91,30 @@ nova_client_destroy(c);
 
 Full examples: [examples/cpp_list_capabilities.cpp](examples/cpp_list_capabilities.cpp),
 [examples/c_system_info.c](examples/c_system_info.c). API guide: [docs/API.md](docs/API.md).
+
+## Conformance tool
+
+`nova-conformance` connects to a running Bridge and checks it against
+[docs/PROTOCOL.md](docs/PROTOCOL.md): hello and version negotiation, error
+codes for malformed/oversized/unknown/unauthenticated requests, pairing and
+login proofs, MAC and `seq` enforcement (replay → `REPLAY_DETECTED`), scope
+denial, the capability manifest, events and jobs. `--limits` adds the frame
+size, pipelining, rate-limit and failed-login checks (the last one blocks
+logins from your address for a minute, so it runs last).
+
+```sh
+# The Bridge shows a pairing code after auth.pair.begin; give it one of three ways:
+nova-conformance ws://192.0.2.10:7710/nova/v1 --code-stdin      # type it when asked
+nova-conformance ws://192.0.2.10:7710/nova/v1 --code-file code.txt
+nova-conformance ws://127.0.0.1:7710/nova/v1 --code 123456 --limits --json
+```
+
+Output is one `PASS|FAIL|SKIP <check>[: reason]` line per check (or a JSON
+report with `--json`); the exit code is 1 if any check fails, 2 on a usage
+error. The tool pairs a new device named `nova-conformance` on the Bridge;
+revoke it afterwards. `conformance/run_with_bridge.py` starts a local Bridge
+executable, passes it the code it prints and runs the tool; ctest uses it
+against the mock Bridge.
 
 ## Security notes and limitations
 

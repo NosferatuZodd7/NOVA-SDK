@@ -19,6 +19,8 @@ All notable changes to this project are documented here. The format follows
 - `nova_c`: stable C ABI (shared and static).
 - Mock Bridge library and `nova-mock-bridge` executable with JSON fixtures.
 - JSON Schemas (draft 2020-12) and a contract test validating recorded traffic.
+- `nova-conformance`: CLI that checks a Bridge against PROTOCOL.md (text or
+  JSON report, non-zero exit on failure), run by ctest against the mock Bridge.
 - Unit, integration (in-process and loopback TCP) and C ABI tests; CI workflow.
 
 ### Protocol document
