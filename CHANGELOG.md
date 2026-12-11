@@ -37,3 +37,11 @@ All notable changes to this project are documented here. The format follows
   that `seq` may have gaps but must be strictly greater than the previous
   request's. The mock Bridge implements all three; `nova-conformance` checks
   the shared failed-authentication limit (`limits.failed_pairing_counts`).
+- Made normative: `auth.devices.revoke` returns `{revoked: device_id}` and
+  answers before it closes the revoked device's connections;
+  `auth.pair.complete` is only accepted on the connection that ran
+  `auth.pair.begin`, and an unknown, expired or other connection's
+  `pairing_id` gets `NOT_FOUND` without counting as a failed authentication.
+  The mock Bridge follows this; `nova-conformance` checks it
+  (`auth.revoke_self`, `pairing.other_connection`, `pairing.unknown_id`,
+  `limits.unknown_pairing_not_counted`).

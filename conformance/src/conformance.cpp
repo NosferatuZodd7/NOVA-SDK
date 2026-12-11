@@ -230,8 +230,12 @@ public:
                                    "jobs.lifecycle", "events.subscribe"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
-        if (o_.limits) limits(creds, s.get());  // runs revoke_self before its failed-auth checks
-        else if (creds) revoke_self(s.get(), *creds);
+        if (o_.limits) limits_traffic();
+        // These add failed logins (re-login after revoke) or must not add any (unknown pairing ids); a Bridge
+        // that counts them wrongly blocks logins, so they run after every check that needs a new login.
+        if (creds) revoke_self(s.get(), *creds);
+        unknown_pairing_ids();
+        if (o_.limits) limits_auth(creds);
         global_checks();
         return results_;
     }
@@ -497,6 +501,10 @@ private:
                            {{"client_name", "nova-conformance-2"}, {"client_kind", "tv"},
                             {"requested_scopes", json::array()}, {"client_nonce", proto::generate_nonce()}});
             expect_error("pairing.single_pending", r2, proto::ErrorCode::Conflict);
+            // A live pairing_id is unknown on any other connection (PROTOCOL.md 4.2). A wrong proof keeps this
+            // harmless if the Bridge accepts it anyway (one failed attempt; three cancel the pairing).
+            r2 = call(*other, "auth.pair.complete", {{"pairing_id", pairing_id}, {"proof", std::string(64, '0')}});
+            expect_error("pairing.other_connection", r2, proto::ErrorCode::NotFound);
         }
 
         r = call(*s, "auth.pair.complete", {{"pairing_id", pairing_id}, {"proof", std::string(64, '0')}});
@@ -826,7 +834,7 @@ private:
                std::to_string(job_events) + " job.* events after unsubscribe (" + r3.describe() + ")");
     }
 
-    void limits(const std::optional<Credentials>& creds, Session* main) {
+    void limits_traffic() {
         if (fatal_) return;
         const std::string hdr = R"({"protocol":"nova.bridge","version":"1.0","method":"system.getInfo",)";
         // Frame size: just under the limit is accepted, just over is refused.
@@ -891,6 +899,10 @@ private:
                        std::to_string(retry_after) + ", after waiting: " + again.describe(),
                    std::to_string(limited) + " of 60 rate limited");
         }
+    }
+
+    void limits_auth(const std::optional<Credentials>& creds) {
+        if (fatal_) return;
         // Failed auth attempts: 5 per minute per address (auth.login and auth.pair.complete), then RATE_LIMITED
         // with retry_after_ms. Run last: they block pairing and logins for a minute. Earlier checks made at most 3
         // failed logins, so the limit is reached within 6 wrong pairing proofs only if those count.
@@ -900,8 +912,6 @@ private:
             if (!r.rate_limited_with_retry_after()) return std::string("RATE_LIMITED without integer details.retry_after_ms");
             return "RATE_LIMITED on attempt " + std::to_string(attempts);
         };
-        // Revoke now, while a re-login can still confirm it; the failed-auth checks work with a revoked device too.
-        if (creds) revoke_self(main, *creds);
         bool pairing_limited = false;
         if (auto s = open()) {
             int attempt = 0;
@@ -919,8 +929,11 @@ private:
                 r = call(*s, "auth.pair.complete", {{"pairing_id", pairing_id}, {"proof", std::string(64, 'e')}});
             }
             pairing_limited = r.rate_limited_with_retry_after();
-            expect("limits.failed_pairing_counts", pairing_limited, limit_detail(r, attempt, "wrong pairing proofs"),
-                   limit_detail(r, attempt, ""));
+            if (pairing_limited && attempt == 1)  // only possible if attempts that must not count were counted
+                add("limits.failed_pairing_counts", Status::Skip,
+                    "the limit was already reached before the first wrong proof; cannot tell whether those count");
+            else expect("limits.failed_pairing_counts", pairing_limited, limit_detail(r, attempt, "wrong pairing proofs"),
+                        limit_detail(r, attempt, ""));
         }
         if (!creds) return add("limits.failed_logins", Status::Skip, "no device credentials");
         int attempt = 0;
@@ -952,19 +965,41 @@ private:
         if (r.is_error(proto::ErrorCode::PermissionDenied) || r.is_error(proto::ErrorCode::CapabilityUnsupported) ||
             r.is_error(proto::ErrorCode::CapabilityUnavailable))
             return add(id, Status::Skip, r.describe() + "; revoke " + c.device_id + " on the console");
-        // PROTOCOL.md does not fix whether the answer comes before the close, so a close instead of an answer is
-        // accepted; the re-login below then shows whether the device was really revoked.
-        std::string note = r.kind == Reply::Closed ? " (" + r.describe() + " before the answer)" : "";
-        if (!r.ok() && r.kind != Reply::Closed) return add(id, Status::Fail, r.describe());
-        if (r.ok() && wait_for(*s, std::string("never"), ms(2000)).kind != Reply::Closed)
-            return add(id, Status::Fail, "this device's connection stayed open (PROTOCOL.md 4.3: revocation closes them)");
+        // PROTOCOL.md 4.2: the response {revoked: device_id} comes first, then the connection closes.
+        if (r.kind == Reply::Closed)
+            return add(id, Status::Fail, r.describe() + " before the response (PROTOCOL.md 4.2: response first)");
+        if (!r.ok()) return add(id, Status::Fail, r.describe());
+        const json& res = r.resp.result;
+        if (!res.is_object() || !res.contains("revoked") || res["revoked"] != c.device_id)
+            return add(id, Status::Fail, "expected {\"revoked\":\"" + c.device_id + "\"}, got " + res.dump());
+        if (wait_for(*s, std::string("never"), ms(2000)).kind != Reply::Closed)
+            return add(id, Status::Fail, "this device's connection stayed open (PROTOCOL.md 4.2: revocation closes them)");
         Reply l;
         auto t = open();
-        if (t && do_login(*t, c, &l)) return add(id, Status::Fail, "the device can still log in after revocation" + note);
+        if (t && do_login(*t, c, &l)) return add(id, Status::Fail, "the device can still log in after revocation");
         if (l.is_error(proto::ErrorCode::RateLimited))
-            return add(id, Status::Pass, "revoked " + c.device_id + note + "; re-login not checked (rate limited)");
-        expect(id, l.is_error(proto::ErrorCode::Unauthenticated), "login after revocation: " + l.describe() + note,
-               "revoked " + c.device_id + note + "; its login is refused");
+            return add(id, Status::Pass, "revoked " + c.device_id + "; re-login not checked (rate limited)");
+        expect(id, l.is_error(proto::ErrorCode::Unauthenticated), "login after revocation: " + l.describe(),
+               "revoked " + c.device_id + "; its login is refused");
+    }
+
+    // An unknown pairing_id is NOT_FOUND and is not a failed authentication (PROTOCOL.md 4.2). With --limits,
+    // more attempts than the failed-auth limit allows must all stay NOT_FOUND.
+    void unknown_pairing_ids() {
+        if (fatal_) return;
+        auto s = open();
+        if (!s) return;
+        auto complete = [&] {
+            return call(*s, "auth.pair.complete", {{"pairing_id", "conformance-nonexistent"}, {"proof", std::string(64, '0')}});
+        };
+        expect_error("pairing.unknown_id", complete(), proto::ErrorCode::NotFound);
+        if (!o_.limits) return;
+        std::string why;
+        for (int i = 2; i <= 6 && why.empty(); ++i) {
+            auto r = complete();
+            if (!r.is_error(proto::ErrorCode::NotFound)) why = "attempt " + std::to_string(i) + ": " + r.describe();
+        }
+        expect("limits.unknown_pairing_not_counted", why.empty(), why, "6 unknown pairing ids, all NOT_FOUND");
     }
 
     void global_checks() {

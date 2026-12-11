@@ -105,10 +105,18 @@ Default grant by `client_kind`:
 2. `auth.pair.complete` `{pairing_id, proof}` where
    `proof = hex(HMAC-SHA256(key=code_ascii, msg="nova-pair|" + pairing_id + "|" + client_nonce))`
    → `{device_id, device_secret (64 hex), granted_scopes[]}`.
+   `auth.pair.complete` is only accepted on the connection that sent
+   `auth.pair.begin`; on any other connection the `pairing_id` is unknown
+   (`NOT_FOUND`). An unknown or expired `pairing_id` → `NOT_FOUND`, which does
+   not count toward the failed-authentication limit (§4.3); only a wrong proof
+   for a live pairing does.
 3. The client stores `device_id` + `device_secret` in secure storage. The secret
    is never sent again. Devices are listed/revoked from the console
    (`auth.devices.list`, `auth.devices.revoke`, the latter needs `ADMIN_OPERATIONS`
-   or a local console action).
+   or a local console action). `auth.devices.revoke` `{device_id}` →
+   `{revoked: device_id}` (the revoked device's id as a string). The server
+   sends the `auth.devices.revoke` response before it closes the revoked
+   device's connections, including the requesting one.
 
 ### 4.3 Login and per-message integrity
 - On WebSocket open the server sends a `hello` event:
@@ -141,8 +149,8 @@ Default grant by `client_kind`:
 - Pre-login only `auth.pair.begin`, `auth.pair.complete`, `auth.login` and
   `system.getInfo` (reduced: no firmware/provider details) are allowed.
 - Rate limits: 20 requests/s per connection (burst 40); 5 failed
-  authentication attempts (`auth.login` or `auth.pair.complete` with a wrong
-  proof) per minute per remote address; further attempts get `RATE_LIMITED`
+  authentication attempts (`auth.login`, or `auth.pair.complete` with a wrong
+  proof for a live pairing) per minute per remote address; further attempts get `RATE_LIMITED`
   with `retry_after_ms`.
 - Secrets, proofs, codes and macs are never logged.
 
@@ -164,7 +172,7 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 |---|---|---|---|
 | `auth.pair.begin` / `auth.pair.complete` / `auth.login` | — | — | §4 |
 | `auth.devices.list` | `ADMIN_OPERATIONS` | `auth.devices` | |
-| `auth.devices.revoke` `{device_id}` | `ADMIN_OPERATIONS` | `auth.devices` | |
+| `auth.devices.revoke` `{device_id}` | `ADMIN_OPERATIONS` | `auth.devices` | `{revoked: device_id}` (§4.2) |
 | `system.getInfo` | `READ_SYSTEM` | `system.info` | `{bridge_version, protocol_version, platform: ps4\|ps5\|host, firmware?, provider:{id,name,version}}` |
 | `system.getStatus` | `READ_SYSTEM` | `system.status` | `{uptime_ms, connections, lan_enabled}` |
 | `system.getCapabilities` | `READ_SYSTEM` | `system.capabilities` | §5 |

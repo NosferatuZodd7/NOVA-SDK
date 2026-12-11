@@ -64,7 +64,9 @@ auto login = client.login(paired->credentials).get();
 
 `pair_begin` requests the kind's default scopes unless a `ScopeSet` is passed.
 `MANAGE_PLUGINS` and `ADMIN_OPERATIONS` are only granted if approved on the
-console; check `paired->granted_scopes`.
+console; check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
+connection that ran `pair_begin`: if the client reconnects in between, the
+pairing answers `NOT_FOUND` and has to be started again.
 
 ### Domain APIs
 

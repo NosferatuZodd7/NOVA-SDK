@@ -121,6 +121,7 @@ struct MockBridge::Impl {
         ScopeSet scopes;
         Clock::time_point expires;
         int failures = 0;
+        std::uint64_t conn = 0;  // only this connection may complete it
     };
     struct JobRec {
         proto::Job job;
@@ -359,8 +360,8 @@ struct MockBridge::Impl {
 
     json handle(std::uint64_t cid, Conn& c, const proto::Request& req, std::vector<std::function<void()>>& after) {
         const std::string& m = req.method;
-        if (m == "auth.pair.begin") return pair_begin(req);
-        if (m == "auth.pair.complete") return pair_complete(c, req);
+        if (m == "auth.pair.begin") return pair_begin(cid, req);
+        if (m == "auth.pair.complete") return pair_complete(cid, c, req);
         if (m == "auth.login") return login(c, req);
         if (m == "auth.devices.list") {
             json out = json::array();
@@ -538,7 +539,7 @@ struct MockBridge::Impl {
                 {"active", c.authed}};
     }
 
-    json pair_begin(const proto::Request& req) {
+    json pair_begin(std::uint64_t cid, const proto::Request& req) {
         std::string name = param_str(req, "client_name", 64);
         auto kind = proto::client_kind_from_string(param_str(req, "client_kind"));
         if (!kind) throw Fail(ErrorCode::InvalidRequest, "client_kind must be tv or desktop");
@@ -560,6 +561,7 @@ struct MockBridge::Impl {
         if (cfg.approve_privileged_scopes) approvable = approvable.unite(proto::privileged_scopes());
         Pairing p;
         p.id = "pair-" + proto::random_hex(8);
+        p.conn = cid;
         p.code = cfg.pairing_code.value_or(proto::generate_pairing_code());
         p.client_nonce = nonce;
         p.client_name = name;
@@ -582,11 +584,12 @@ struct MockBridge::Impl {
         return fails;
     }
 
-    json pair_complete(const Conn& c, const proto::Request& req) {
+    json pair_complete(std::uint64_t cid, const Conn& c, const proto::Request& req) {
         auto& fails = auth_failures(c);
         std::string id = param_str(req, "pairing_id");
         std::string proof = param_hex(req, "proof", 64);
-        if (!pairing || pairing->id != id) throw Fail(ErrorCode::NotFound, "no such pending pairing");
+        // Unknown, expired or another connection's pairing: NOT_FOUND, not a failed authentication (PROTOCOL.md 4.2).
+        if (!pairing || pairing->id != id || pairing->conn != cid) throw Fail(ErrorCode::NotFound, "no such pending pairing");
         if (Clock::now() >= pairing->expires) {
             pairing.reset();
             throw Fail(ErrorCode::NotFound, "pairing expired");
