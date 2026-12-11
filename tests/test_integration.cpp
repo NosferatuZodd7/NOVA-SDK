@@ -563,4 +563,28 @@ TEST_CASE(rate_limit) {
     CHECK(limited >= 15);
 }
 
+TEST_CASE(in_flight_limit) {
+    auto cfg = Env::config();
+    cfg.rate_limits = false;  // isolate the in-flight limit from the rate limit
+    Env env(cfg);
+    env.bridge.set_method_delay("system.getInfo", 300ms);
+    auto t = env.raw_transport();
+    REQUIRE(t);
+    receive_text(*t);
+    proto::Request r;
+    r.method = "system.getInfo";
+    for (int i = 0; i < 70; ++i) {
+        r.id = "f" + std::to_string(i);
+        t->send(proto::encode(r));
+    }
+    int limited = 0, ok = 0;
+    for (int i = 0; i < 70; ++i) {
+        auto resp = receive_text(*t);
+        limited += resp.find("RATE_LIMITED") != std::string::npos && resp.find("retry_after_ms") != std::string::npos;
+        ok += resp.find("\"status\":\"success\"") != std::string::npos;
+    }
+    CHECK_EQ(limited, 6);
+    CHECK_EQ(ok, 64);
+}
+
 NOVA_TEST_MAIN()

@@ -161,6 +161,10 @@ struct Reply {
 
     bool ok() const { return kind == Response && resp.ok; }
     bool is_error(proto::ErrorCode c) const { return kind == Response && !resp.ok && resp.error.code == c; }
+    bool rate_limited_with_retry_after() const {
+        return is_error(proto::ErrorCode::RateLimited) && resp.error.details.contains("retry_after_ms") &&
+               resp.error.details["retry_after_ms"].is_number_integer();
+    }
     std::string describe() const {
         switch (kind) {
             case Response:
@@ -854,7 +858,7 @@ private:
         }
         add("limits.in_flight", Status::Skip,
             "not observable black-box: no protocol method is slow on demand and the rate-limit burst (40) is below "
-            "the in-flight limit (64); PROTOCOL.md also does not state the server's answer above 64");
+            "the in-flight limit (64)");
         // Request rate: 20/s, burst 40.
         if (auto s = open()) {
             for (int i = 0; i < 60; ++i)
@@ -883,23 +887,50 @@ private:
                        std::to_string(retry_after) + ", after waiting: " + again.describe(),
                    std::to_string(limited) + " of 60 rate limited");
         }
-        // Failed logins: 5 per minute per address, then RATE_LIMITED. Run last: it blocks logins for a minute.
+        // Failed auth attempts: 5 per minute per address (auth.login and auth.pair.complete), then RATE_LIMITED
+        // with retry_after_ms. Run last: they block pairing and logins for a minute. Earlier checks made only 2
+        // failed logins, so the limit is reached within 6 wrong pairing proofs only if those count.
+        auto limit_detail = [](const Reply& r, int attempts, const char* what) {
+            if (!r.is_error(proto::ErrorCode::RateLimited))
+                return "no RATE_LIMITED after " + std::to_string(attempts) + " " + what + " (last: " + r.describe() + ")";
+            if (!r.rate_limited_with_retry_after()) return std::string("RATE_LIMITED without integer details.retry_after_ms");
+            return "RATE_LIMITED on attempt " + std::to_string(attempts);
+        };
+        bool pairing_limited = false;
+        if (auto s = open()) {
+            int attempt = 0;
+            std::string pairing_id;
+            Reply r;
+            for (int on_pairing = 0; attempt < 6 && !r.is_error(proto::ErrorCode::RateLimited); ++attempt, ++on_pairing) {
+                if (pairing_id.empty() || on_pairing == 3) {  // 3 failed completions cancel a pairing
+                    r = call(*s, "auth.pair.begin",
+                             {{"client_name", "nova-conformance"}, {"client_kind", "desktop"},
+                              {"requested_scopes", json::array()}, {"client_nonce", proto::generate_nonce()}});
+                    pairing_id = r.ok() && r.resp.result.is_object() ? r.resp.result.value("pairing_id", "") : "";
+                    if (pairing_id.empty()) break;
+                    on_pairing = 0;
+                }
+                r = call(*s, "auth.pair.complete", {{"pairing_id", pairing_id}, {"proof", std::string(64, 'e')}});
+            }
+            pairing_limited = r.rate_limited_with_retry_after();
+            expect("limits.failed_pairing_counts", pairing_limited, limit_detail(r, attempt, "wrong pairing proofs"),
+                   limit_detail(r, attempt, ""));
+        }
         if (!creds) return add("limits.failed_logins", Status::Skip, "no device credentials");
         int attempt = 0;
-        bool limited = false;
-        std::string last;
-        for (; attempt < 7 && !limited; ++attempt) {
+        Reply r;
+        for (; attempt < 7 && !r.is_error(proto::ErrorCode::RateLimited); ++attempt) {
             auto s = open();
             if (!s) break;
-            auto r = call(*s, "auth.login", {{"device_id", creds->device_id}, {"client_nonce", proto::generate_nonce()},
-                                             {"proof", std::string(64, 'e')}});
-            limited = r.is_error(proto::ErrorCode::RateLimited);
-            last = r.describe();
+            r = call(*s, "auth.login", {{"device_id", creds->device_id}, {"client_nonce", proto::generate_nonce()},
+                                        {"proof", std::string(64, 'e')}});
         }
-        expect("limits.failed_logins", limited,
-               "no RATE_LIMITED after " + std::to_string(attempt) + " further failed logins (last: " + last + ")",
-               "RATE_LIMITED on attempt " + std::to_string(attempt) +
-                   " (earlier checks made 2 failed logins and 1 failed pairing proof)");
+        // Once wrong pairing proofs have reached the limit, the very first login must be refused too (one shared limit).
+        bool shared_ok = !pairing_limited || attempt == 1;
+        expect("limits.failed_logins", r.rate_limited_with_retry_after() && shared_ok,
+               shared_ok ? limit_detail(r, attempt, "further failed logins")
+                         : "logins are not limited by failed pairing proofs: " + limit_detail(r, attempt, ""),
+               limit_detail(r, attempt, "") + (pairing_limited ? " (limit shared with pairing proofs)" : ""));
     }
 
     void global_checks() {

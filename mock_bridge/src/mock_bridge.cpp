@@ -113,6 +113,7 @@ struct MockBridge::Impl {
         std::string session_id, started_at;
         std::vector<std::string> patterns;
         double tokens = 40;
+        int in_flight = 0;  // delayed requests not answered yet
         Clock::time_point last_refill = Clock::now();
     };
     struct Pairing {
@@ -354,7 +355,7 @@ struct MockBridge::Impl {
     json handle(std::uint64_t cid, Conn& c, const proto::Request& req, std::vector<std::function<void()>>& after) {
         const std::string& m = req.method;
         if (m == "auth.pair.begin") return pair_begin(req);
-        if (m == "auth.pair.complete") return pair_complete(req);
+        if (m == "auth.pair.complete") return pair_complete(c, req);
         if (m == "auth.login") return login(c, req);
         if (m == "auth.devices.list") {
             json out = json::array();
@@ -566,7 +567,18 @@ struct MockBridge::Impl {
         return {{"pairing_id", p.id}, {"expires_in_ms", cfg.pairing_ttl.count()}};
     }
 
-    json pair_complete(const proto::Request& req) {
+    // Failed auth.login and auth.pair.complete proofs share one limit per remote address (PROTOCOL.md §4).
+    std::deque<Clock::time_point>& auth_failures(const Conn& c) {
+        std::string addr = c.peer.remote_address.substr(0, c.peer.remote_address.rfind(':'));
+        auto& fails = failed_logins[addr];
+        while (!fails.empty() && Clock::now() - fails.front() > std::chrono::minutes(1)) fails.pop_front();
+        if (cfg.rate_limits && fails.size() >= 5)
+            throw Fail(ErrorCode::RateLimited, "too many failed authentication attempts", {{"retry_after_ms", 60000}});
+        return fails;
+    }
+
+    json pair_complete(const Conn& c, const proto::Request& req) {
+        auto& fails = auth_failures(c);
         std::string id = param_str(req, "pairing_id");
         std::string proof = param_hex(req, "proof", 64);
         if (!pairing || pairing->id != id) throw Fail(ErrorCode::NotFound, "no such pending pairing");
@@ -576,6 +588,7 @@ struct MockBridge::Impl {
         }
         if (!proto::constant_time_equal(proof, proto::pairing_proof(pairing->code, id, pairing->client_nonce))) {
             if (++pairing->failures >= 3) pairing.reset();
+            fails.push_back(Clock::now());
             throw Fail(ErrorCode::Unauthenticated, "wrong pairing code");
         }
         Device d{"dev-" + proto::random_hex(8), proto::generate_device_secret(), pairing->client_name, pairing->kind,
@@ -588,11 +601,7 @@ struct MockBridge::Impl {
 
     json login(Conn& c, const proto::Request& req) {
         if (c.login_done) throw Fail(ErrorCode::Conflict, "already logged in on this connection");
-        std::string addr = c.peer.remote_address.substr(0, c.peer.remote_address.rfind(':'));
-        auto& fails = failed_logins[addr];
-        while (!fails.empty() && Clock::now() - fails.front() > std::chrono::minutes(1)) fails.pop_front();
-        if (cfg.rate_limits && fails.size() >= 5)
-            throw Fail(ErrorCode::RateLimited, "too many failed logins", {{"retry_after_ms", 60000}});
+        auto& fails = auth_failures(c);
         std::string dev_id = param_str(req, "device_id");
         std::string nonce = param_hex(req, "client_nonce", 32);
         std::string proof = param_hex(req, "proof", 64);
@@ -682,19 +691,26 @@ struct MockBridge::Impl {
 
         auto delay = delays.find(req.method);
         if (delay != delays.end() && delay->second.count() > 0) {
+            if (c.in_flight >= 64)  // PROTOCOL.md §1: the excess request is refused, not executed
+                return respond(c, proto::Response::failure(req.id, ErrorInfo::make(ErrorCode::RateLimited,
+                    "more than 64 requests in flight", {{"retry_after_ms", delay->second.count()}})));
+            ++c.in_flight;
             if (req.deadline_ms && std::chrono::milliseconds(*req.deadline_ms) <= delay->second) {
                 std::string id = req.id;
                 schedule(std::chrono::milliseconds(*req.deadline_ms), [this, cid, id] {
                     auto ci = conns.find(cid);
-                    if (ci != conns.end())
-                        respond(ci->second, proto::Response::failure(id, ErrorInfo::make(ErrorCode::DeadlineExceeded, "deadline exceeded")));
+                    if (ci == conns.end()) return;
+                    --ci->second.in_flight;
+                    respond(ci->second, proto::Response::failure(id, ErrorInfo::make(ErrorCode::DeadlineExceeded, "deadline exceeded")));
                 });
                 return;
             }
             proto::Request copy = req;
             schedule(delay->second, [this, cid, copy] {
                 auto ci = conns.find(cid);
-                if (ci != conns.end()) execute(cid, ci->second, copy);
+                if (ci == conns.end()) return;
+                --ci->second.in_flight;
+                execute(cid, ci->second, copy);
             });
             return;
         }

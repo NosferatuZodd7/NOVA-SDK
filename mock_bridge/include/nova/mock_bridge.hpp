@@ -33,7 +33,7 @@ struct MockBridgeConfig {
     int job_steps = 4;  // progress events per job
     std::chrono::milliseconds session_ttl = 1h;
     std::chrono::milliseconds pairing_ttl = 120s;
-    bool rate_limits = true;  // 20 req/s (burst 40) per connection, 5 failed logins/min per address
+    bool rate_limits = true;  // 20 req/s (burst 40) per connection, 5 failed auth attempts/min per address
     // Diagnostic log lines (never contain secrets, proofs or macs).
     std::function<void(const std::string&)> log;
     // "Console notification": receives the pairing code and the client name.

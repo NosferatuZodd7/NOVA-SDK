@@ -27,3 +27,9 @@ All notable changes to this project are documented here. The format follows
 - Clarified HMAC key bytes, the MAC placeholder rules, `"id":null` error
   responses and the login `capabilities` field; added test vectors
   (Appendix A) and informative result shapes (Appendix B).
+- Stated that a request above the 64 in-flight limit gets `RATE_LIMITED`
+  (with `retry_after_ms`) and is not executed; that the failed-authentication
+  limit counts wrong `auth.pair.complete` proofs as well as failed logins; and
+  that `seq` may have gaps but must be strictly greater than the previous
+  request's. The mock Bridge implements all three; `nova-conformance` checks
+  the shared failed-authentication limit (`limits.failed_pairing_counts`).

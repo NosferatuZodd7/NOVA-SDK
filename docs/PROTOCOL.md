@@ -23,7 +23,9 @@ where this prose and a schema disagree.
   observer of the *pairing exchange* can learn the device secret. Pair only on a
   trusted network. TLS or an ECDH pairing exchange is planned for v1.1.
 - Limits: frame ≤ 256 KiB (server closes with 1009 above it), ≤ 64 requests in
-  flight per connection, list results paginated (`limit` ≤ 200, `cursor`).
+  flight per connection (a request above that is answered with `RATE_LIMITED`,
+  retryable, with `retry_after_ms`, and is not executed), list results
+  paginated (`limit` ≤ 200, `cursor`).
 
 ## 2. Envelopes
 
@@ -123,7 +125,8 @@ Default grant by `client_kind`:
   pairing code key is the 6 ASCII digits. `session_key` is the raw 32-byte HMAC
   output and is used as raw key bytes. Every `hex(...)` is lowercase. Test
   vectors are in Appendix A.
-- Every later request carries `seq` (strictly increasing integer, start 1) and
+- Every later request carries `seq` (an integer, start 1, strictly greater
+  than the previous request's `seq` on the same connection; gaps are allowed) and
   `mac`. To compute `mac`: serialize the request with `"mac":""`, compute
   `hex(HMAC-SHA256(session_key, text))`, then replace the first occurrence of
   `"mac":""` with `"mac":"<hex>"`. The server reverses this on the raw text
@@ -137,8 +140,10 @@ Default grant by `client_kind`:
 - Sessions last 1 h; revocation closes all of that device's connections.
 - Pre-login only `auth.pair.begin`, `auth.pair.complete`, `auth.login` and
   `system.getInfo` (reduced: no firmware/provider details) are allowed.
-- Rate limits: 20 requests/s per connection (burst 40); 5 failed logins per
-  minute per remote address.
+- Rate limits: 20 requests/s per connection (burst 40); 5 failed
+  authentication attempts (`auth.login` or `auth.pair.complete` with a wrong
+  proof) per minute per remote address; further attempts get `RATE_LIMITED`
+  with `retry_after_ms`.
 - Secrets, proofs, codes and macs are never logged.
 
 ## 5. Capabilities

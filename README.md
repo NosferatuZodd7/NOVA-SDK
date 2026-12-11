@@ -99,8 +99,8 @@ Full examples: [examples/cpp_list_capabilities.cpp](examples/cpp_list_capabiliti
 codes for malformed/oversized/unknown/unauthenticated requests, pairing and
 login proofs, MAC and `seq` enforcement (replay → `REPLAY_DETECTED`), scope
 denial, the capability manifest, events and jobs. `--limits` adds the frame
-size, pipelining, rate-limit and failed-login checks (the last one blocks
-logins from your address for a minute, so it runs last).
+size, pipelining, rate-limit and failed-authentication checks (the last ones
+block pairing and logins from your address for a minute, so they run last).
 
 ```sh
 # The Bridge shows a pairing code after auth.pair.begin; give it one of three ways:
