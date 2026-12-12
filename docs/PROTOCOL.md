@@ -10,7 +10,7 @@ JSON Schemas (draft 2020-12) live in `protocol/schemas/`: `request`,
 `handshake` (the `hello` event), `capability-manifest` and `job`. They are
 normative for what a 1.0 sender emits where this prose and a schema disagree;
 what a receiver must tolerate beyond them (names and members from a newer
-minor) is in §9. Other result shapes are in Appendix B. Appendix A has test vectors for every hash a client computes, and
+minor) is in §9. Result shapes are in Appendix B, which is normative too. Appendix A has test vectors for every hash a client computes, and
 `protocol/testvectors/crypto-v1.json` has the same cases and more in
 machine-readable form, so a client that does not use NOVA-SDK can check itself.
 How apps see a console through one provider-independent interface
@@ -29,6 +29,17 @@ How apps see a console through one provider-independent interface
   8080, 9020, 9021, 9023, 9081, 9090, 12800).
 - The server binds to the LAN interface only when LAN access is enabled in the
   NOVA configuration (opt-in); by default it binds to `127.0.0.1`.
+- Connections: a server accepts at least 8 and at most 64 concurrent
+  connections (its limit is fixed in that range). Beyond its limit it refuses the upgrade with HTTP 503 and a `Retry-After` header
+  (seconds). A client waits at least that long before it tries again, and
+  treats a 503 as "a Bridge is there but full", not as "no Bridge".
+- Pre-login idle timeout: a connection that has not logged in within 30 s of
+  opening is closed (1008, `idle`). While a pairing begun on that connection is
+  pending it stays open; the 30 s start again when that pairing ends (§4.2).
+- `Origin`: v1 has no browser clients. A server refuses with HTTP 403 any
+  upgrade request that carries an `Origin` header, and clients must not send
+  one. Browsers always send it on WebSocket upgrades, so a web page cannot
+  reach the Bridge, not even one on the same host.
 - **No TLS in v1.** The console runtime has no TLS stack we can rely on. v1
   therefore provides authentication, integrity and replay protection (§4), but
   **not confidentiality**: anyone on the LAN can read traffic, and a passive
@@ -43,9 +54,23 @@ How apps see a console through one provider-independent interface
   stays open) is only used where a complete message over 256 KiB reaches the
   request layer without WebSocket framing (e.g. an in-process transport). A
   params value over its schema limit is `INVALID_REQUEST`.
+- The 256 KiB limit and a JSON nesting depth of 32 apply in both directions.
+  A request nested deeper → `INVALID_REQUEST`. A server keeps every message it
+  sends under both (a page then holds fewer items); a client may close with
+  1009, or drop, a server message over them.
 - At most 64 requests in flight per connection (a request above that is
   answered with `RATE_LIMITED`, retryable, with `retry_after_ms`, and is not
-  executed); list results are paginated (`limit` ≤ 200, `cursor`).
+  executed). The lists Appendix B marks as pages are paginated (`limit` ≤ 200,
+  `cursor`). The other lists (jobs, sessions, plugins, profiles,
+  notifications) are returned whole, so a server bounds what it keeps for them
+  such that a full result fits in 256 KiB; Appendix B says which bound applies.
+- Close codes: 1003, 1007 and 1009 as above. A server that closes for a
+  protocol reason uses 1008 with one of these reasons: `replay` (§4.3),
+  `revoked` (§4.2), `expired` (§4.3), `idle` (above); on shutdown it uses 1001.
+  For a session (a connection that has logged in), the error sent just before
+  the close says why; clients rely on that error, not on the close code or
+  reason. The `idle` close of a connection that never logged in has no
+  preceding error.
 
 ## 2. Envelopes
 
@@ -70,10 +95,17 @@ Request (client → server):
   **unknown outcome**: re-query state before retrying a call that is not
   idempotent; retry a job-starting call with the same `idempotency_key` (§7).
 - `deadline_ms`: an integer in 1..3600000.
-- `seq`, `mac`: required after login (§4.3). Before login they are not
-  needed and are ignored if present. `mac` is the **last** member of the
-  request object (§4.3).
+- `seq`, `mac`: required after login (§4.3). Before login they are optional;
+  if present they must still be well-formed (`seq` an integer of at least 1,
+  `mac` a string), and their values are not checked. A malformed one is
+  `INVALID_REQUEST` at any time (§3.1 step 3). `mac` is the **last** member of
+  the request object (§4.3).
 - `idempotency_key`: optional on methods that start jobs; 1..128 characters.
+- Lengths: every string length limit in this document and in the schemas
+  counts Unicode code points (as JSON Schema `maxLength` does), not UTF-8
+  bytes or UTF-16 code units.
+- Integers are JSON numbers written without a fraction or an exponent
+  (`5000`, not `5000.0` or `5e3`).
 - Top-level members not listed here are ignored.
 - A sender never repeats a member name in an object. A receiver that does not
   reject a repeated name uses its last occurrence (NOVA-SDK does); the MAC
@@ -86,16 +118,24 @@ Success response:
 Error response:
 ```json
 {"protocol":"nova.bridge","version":"1.0","id":"c-42","status":"error",
- "error":{"code":"CAPABILITY_UNAVAILABLE","message":"…","retryable":false,"details":{}}}
+ "error":{"code":"CAPABILITY_UNAVAILABLE","message":"…","retryable":true,"details":{}}}
 ```
 Event (server → client):
 ```json
 {"protocol":"nova.bridge","version":"1.0","type":"event","event":"job.progress",
  "event_id":"e-1f…","schema":"1.0","ts":"2026-12-11T10:00:00.000Z","seq":118,
- "source":"nova","correlation_id":"job-9","payload":{}}
+ "source":"nova","correlation_id":"job-9",
+ "payload":{"job_id":"job-9","kind":"diagnostics.report","state":"running","progress":0.5,
+            "phase":"collect","created_at":"2026-12-11T09:59:58.000Z","updated_at":"2026-12-11T10:00:00.000Z"}}
 ```
+- A server message is an event if and only if its `type` is `"event"`;
+  otherwise it is a response and has `status`. Responses never carry a `type`
+  member in 1.x.
 - An error response whose request `id` could not be determined (unparseable
-  JSON, missing or invalid `id`) carries `"id":null`.
+  JSON, missing or invalid `id`) carries `"id":null`. The server also sends
+  two unsolicited errors with `"id":null`, each just before it closes the
+  connection: `SESSION_EXPIRED` at session expiry (§4.3) and `UNAUTHENTICATED`
+  when the device is revoked (§4.2).
 - `seq` on events is a monotonic counter per Bridge instance (not per client);
   clients use `event_id` to deduplicate. Delivery is at-most-once per
   connection; after reconnecting, clients resubscribe and re-read state.
@@ -112,30 +152,38 @@ Event (server → client):
 | `CAPABILITY_UNSUPPORTED` | provider does not implement the capability | no |
 | `CAPABILITY_UNAVAILABLE` | implemented but not usable right now | yes |
 | `NOT_FOUND` | target object does not exist | no |
-| `CONFLICT` | state conflict (e.g. job already finished) | no |
+| `CONFLICT` | state conflict (e.g. job already finished, another pairing pending §4.2) | no |
 | `RATE_LIMITED` | too many requests; `details.retry_after_ms` | yes |
 | `PAYLOAD_TOO_LARGE` | message over 256 KiB without WebSocket framing (§1) | no |
 | `DEADLINE_EXCEEDED` | deadline passed; outcome unknown (§2) | yes |
 | `BACKEND_ERROR` | provider/platform failure | yes |
 | `INTERNAL` | bug in the Bridge | no |
 | `REPLAY_DETECTED` | `seq` not increasing or bad `mac` | no |
-| `SESSION_EXPIRED` | the session's lifetime is over; log in again (§4.3) | no |
+| `SESSION_EXPIRED` | the session's lifetime is over; log in again on a new connection (§4.3) | no |
 
-A client that receives a code it does not know follows the response's
-`retryable` flag.
+For the codes in this table, `retryable` always equals the table value.
+`retryable` means a later call may succeed; it does not mean the first call had
+no effect (`DEADLINE_EXCEEDED`: see §2). A client that receives a code it does
+not know follows the response's `retryable` flag. A client never retries a
+non-retryable error on its own. `details.retry_after_ms` may accompany a
+non-retryable error (`CONFLICT` for a pending pairing, §4.2): there it tells the
+client when a new attempt started by the user can succeed.
 
 ### 3.1 Order of checks
 A server checks a request in this order and answers the first failure:
 1. Transport (§1): an oversized message, a binary frame or invalid UTF-8
-   closes the connection. After `SESSION_EXPIRED` was sent, the next message
-   closes the connection (§4.3).
-2. Limits: more than 64 requests in flight (§1) or over the rate limit
-   (§4.3) → `RATE_LIMITED`. The request is not executed.
-3. Envelope (§2): `INVALID_REQUEST` (`"id":null` if no valid `id`), or
-   `UNSUPPORTED_VERSION`.
-4. After login: missing or wrong `seq`/`mac` → `REPLAY_DETECTED`, then close;
-   session over → `SESSION_EXPIRED`; device revoked → `UNAUTHENTICATED`, then
-   close.
+   closes the connection.
+2. Limits: more than 64 requests in flight (§1), or over 20 requests/s on
+   this connection (§4.3) → `RATE_LIMITED`. The request is not executed. A
+   `RATE_LIMITED` answer carries the request `id` when one can be read,
+   otherwise `null`.
+3. Envelope (§2): `INVALID_REQUEST` (`"id":null` if no valid `id`), including
+   a malformed `seq` or `mac` (wrong type, `seq` < 1; the connection stays
+   open), or `UNSUPPORTED_VERSION`.
+4. After login: `seq` or `mac` missing, a `mac` that is not 64 lowercase hex,
+   a wrong `mac` or a non-increasing `seq` → `REPLAY_DETECTED`, then close;
+   session over → `SESSION_EXPIRED`, then close; device revoked →
+   `UNAUTHENTICATED`, then close (§1 close codes).
 5. Unknown method → `METHOD_NOT_FOUND`.
 6. Before login, a method other than those allowed pre-login (§4.3) →
    `UNAUTHENTICATED`.
@@ -145,7 +193,13 @@ A server checks a request in this order and answers the first failure:
 9. The capability is not available → `CAPABILITY_UNAVAILABLE`.
 10. The method runs: invalid `params` → `INVALID_REQUEST`; then the method's
     own errors (`NOT_FOUND`, `CONFLICT`, `BACKEND_ERROR`, `INTERNAL`, ...);
-    `DEADLINE_EXCEEDED` when the answer cannot be given in time (§2).
+    `DEADLINE_EXCEEDED` when the answer cannot be given in time (§2). For
+    `auth.pair.begin`, `auth.pair.complete` and `auth.login` the order is:
+    no secure randomness (§4.5) → `CAPABILITY_UNAVAILABLE`; then
+    (`auth.pair.complete`, `auth.login`) the remote address is over the
+    failed-authentication limit (§4.3) → `RATE_LIMITED`; then invalid
+    `params` → `INVALID_REQUEST`; then `CONFLICT`, `NOT_FOUND`,
+    `UNAUTHENTICATED`.
 
 Support comes before scope: a client must not ask the user to pair again with
 more scopes for something the provider does not implement.
@@ -166,19 +220,37 @@ Default grant by `client_kind`:
 - `requested_scopes` absent or empty requests the default grant. Otherwise the
   request is the known names in it: names a 1.0 server does not know (from a
   newer minor) are ignored, not an error, so a list of only unknown names
-  requests no scope. The grant is never more than requested and approved.
+  requests no scope. The grant is never more than requested and approved:
+  for the non-privileged scopes the kind's default set is the ceiling (a `tv`
+  client that asks for `MANAGE_JOBS` does not get it); a privileged scope
+  needs the user's approval (above).
 - Clients request only the scopes they need (§4.5).
 
 ### 4.2 Pairing
 1. `auth.pair.begin` `{client_name, client_kind, requested_scopes[], client_nonce}`
    → `{pairing_id, expires_in_ms}`. `client_nonce` is 32 lowercase hex chars.
    The provider presents a 6-digit code and the client name on its **local
-   output channel**, outside this protocol. For the NOVA Runtime v1 that is
-   the payload's own output (e.g. the terminal of the loader on the PC that
-   sent it), not the TV screen. Clients
-   tell the user where their provider shows the code and never promise an
-   on-screen code. At most one pending pairing; 3 failed completions or 120 s
-   expiry cancel it.
+   output channel**, outside this protocol. Only someone with local access to
+   the console, or to the machine that loaded the payload, can read that
+   channel; no other network peer can (never klog, never a network log
+   service). For the NOVA Runtime v1 it is the payload's own output (e.g. the
+   terminal of the loader on the PC that sent it), not the TV screen; L3 (§4.4)
+   says what that means on a LAN. Clients tell the user where their provider
+   shows the code and never promise an on-screen code.
+   `client_name` is 1..64 code points of untrusted text from a peer that has
+   not logged in. The display-safe rule removes control characters
+   (U+0000–U+001F, U+007F–U+009F) and bidirectional formatting characters
+   (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) (NOVA-SDK:
+   `nova::protocol::display_safe`). A server MUST either reject a `client_name`
+   that contains such a character (`INVALID_REQUEST`) or clean it with that
+   rule before it stores it (a name left empty → `INVALID_REQUEST`). Every name
+   a server republishes (`device.connected`, `sessions.list`,
+   `auth.devices.list`) is therefore already clean. Clients still apply the
+   rule before they display or log a name.
+   At most one pending pairing: `auth.pair.begin` while another one is pending
+   → `CONFLICT` with `details.retry_after_ms`, the pending pairing's remaining
+   lifetime. A pending pairing ends when it completes, after 3 failed
+   completions, after 120 s, or when the connection that began it closes.
 2. `auth.pair.complete` `{pairing_id, proof}` where
    `proof = hex(HMAC-SHA256(key=code_ascii, msg="nova-pair|" + pairing_id + "|" + client_nonce))`
    → `{device_id, device_secret (64 hex), granted_scopes[]}`.
@@ -187,27 +259,44 @@ Default grant by `client_kind`:
    (`NOT_FOUND`). An unknown or expired `pairing_id` → `NOT_FOUND`, which does
    not count toward the failed-authentication limit (§4.3); only a wrong proof
    for a live pairing does.
-3. The client stores `device_id` + `device_secret` in secure storage. The secret
-   is never sent again. `auth.devices.list` and `auth.devices.revoke` need
-   `ADMIN_OPERATIONS`, except that a session may revoke **its own device**
-   (`device_id` = the device it logged in as) without it: an app's "unpair"
-   works on every provider. A provider may also offer a local way to revoke.
+3. The client stores `device_id` + `device_secret` in secure storage (§4.5).
+   The secret is never sent again. `auth.devices.list` and `auth.devices.revoke`
+   need `ADMIN_OPERATIONS`, except that a session may revoke **its own device**
+   (`device_id` = the device it logged in as) without it. Capability
+   `auth.devices` is supported and available on every v1 server, so an app's
+   "unpair" works on every provider. A provider may also offer a local way to
+   revoke (L4, §4.4).
    `auth.devices.revoke` `{device_id}` → `{revoked: device_id}` (the revoked
    device's id as a string). The server sends the `auth.devices.revoke`
-   response before it closes the revoked device's connections, including the
-   requesting one.
+   response first. Then every connection of the revoked device, including the
+   requesting one, gets an unsolicited `UNAUTHENTICATED` error with `"id":null`
+   and is closed (1008, `revoked`). A client that receives it stops
+   reconnecting with those credentials.
 
 ### 4.3 Login and per-message integrity
 - On WebSocket open the server sends a `hello` event:
   `payload: {server_nonce (32 hex), bridge_version, protocol_versions:["1.0"], provider}`.
+  If its secure random source fails, the server still sends the hello, with
+  a placeholder `server_nonce` of 32 `0` characters. It never accepts
+  `auth.login` on such a connection, and the `auth.*` methods answer
+  `CAPABILITY_UNAVAILABLE` (retryable) there (§4.5).
 - `auth.login` `{device_id, client_nonce (32 hex), proof}` with
   `proof = hex(HMAC-SHA256(device_secret, "nova-login|" + server_nonce + "|" + client_nonce))`
   → `{session_expires_in_ms, granted_scopes[], capabilities: <manifest>}`.
   (Clarification: `capabilities` here is the array of Capability objects, i.e.
   the same array as `system.getCapabilities().capabilities`.)
   One login per connection: `auth.login` on a connection that is already
-  logged in (a signed request like any other) → `CONFLICT`. A new session
-  needs a new connection, hence a new `server_nonce`.
+  logged in (a signed request like any other) → `CONFLICT` (after the params
+  check, §3.1). A new session needs a new connection, hence a new
+  `server_nonce`.
+- Between sending `auth.login` and receiving its response, a client sends
+  nothing else on that connection (NOVA-SDK holds such calls until the
+  response, then signs them if the login succeeded). A server starts a
+  connection's requests in the order received; their responses may complete
+  out of order. `auth.login` is the exception: it completes before any later
+  request on that connection is checked, so a request that arrives after a
+  successful `auth.login` is checked as signed, with that login's session
+  key.
 - `session_key = HMAC-SHA256(device_secret, "nova-session|" + server_nonce + "|" + client_nonce)`.
 - Byte conventions: every HMAC message is the UTF-8 bytes of the string shown.
   `device_secret` is a 64-character lowercase hex string; wherever it is an HMAC
@@ -216,9 +305,10 @@ Default grant by `client_kind`:
   raw 32-byte HMAC output and is used as raw key bytes. Every `hex(...)` is
   lowercase. Appendix A gives the expected values, including the wrong value a
   client gets if it uses the ASCII hex as the key.
-- Every later request carries `seq` (an integer, start 1, strictly greater
-  than the previous request's `seq` on the same connection; gaps are allowed)
-  and `mac`. Canonical form: `mac` is the **last member of the top-level
+- Every later request carries `seq` (an integer of at least 1, strictly
+  greater than the previous request's `seq` on the same connection; gaps are
+  allowed; the first signed request may carry any `seq` of at least 1, and
+  clients start at 1) and `mac`. Canonical form: `mac` is the **last member of the top-level
   object**, written compactly, and nothing follows the closing brace, so the
   request text ends with `"mac":"<64 hex>"}`. The order and spacing of the
   other members are free (the MAC covers the exact bytes sent).
@@ -231,20 +321,27 @@ Default grant by `client_kind`:
     compare in constant time.
   - A `"mac"` member nested inside `params` is ordinary data and plays no role
     (Appendix A has a vector). A request whose `mac` is not last fails.
-  A bad mac or non-increasing seq → `REPLAY_DETECTED` and the connection closes.
-- Session expiry: a session lasts `session_expires_in_ms` from login (1 h).
-  The first correctly signed request after that is not executed and gets
-  `SESSION_EXPIRED` (not retryable). The session is over: the server closes the
-  connection when the next message arrives on it, and may stop delivering events
-  once the session has expired. Clients reconnect and log in again (NOVA-SDK
-  does this automatically when it has the device credentials).
-- Revocation closes all of that device's connections (§4.2).
+  A missing `seq` or `mac`, a `mac` that is not 64 lowercase hex, a wrong
+  `mac` or a non-increasing `seq` → `REPLAY_DETECTED`, and the connection
+  closes (1008, `replay`).
+- Session expiry: a session lasts `session_expires_in_ms` from login (1 h on
+  the NOVA Runtime). At expiry the server stops delivering events to the
+  connection, sends an unsolicited error `{"id":null, code SESSION_EXPIRED}`,
+  publishes `session.ended` and closes the connection (1008, `expired`). A
+  signed request that the server reads after the lifetime, before it has done
+  so, is not executed: it gets `SESSION_EXPIRED` with its own `id`, followed by
+  the same close. Clients log in again on a new connection (NOVA-SDK does this
+  automatically when it has the device credentials); a client may do so before
+  `session_expires_in_ms` to avoid the gap.
+- Revocation closes all of that device's connections, each after an id-null
+  `UNAUTHENTICATED` (§4.2).
 - Pre-login only `auth.pair.begin`, `auth.pair.complete`, `auth.login` and
   `system.getInfo` (reduced: no firmware/provider details) are allowed.
 - Rate limits: 20 requests/s per connection (burst 40); 5 failed
   authentication attempts (`auth.login`, or `auth.pair.complete` with a wrong
   proof for a live pairing) per minute per remote address; further attempts get `RATE_LIMITED`
-  with `retry_after_ms`.
+  with `retry_after_ms`. The remote address is the peer's IP address, without
+  the port; for IPv6, its /64 prefix.
 - Secrets, proofs, codes and macs are never logged.
 
 ### 4.4 Known limitations of v1 (security)
@@ -257,13 +354,47 @@ Default grant by `client_kind`:
   MAC. Someone who can inject traffic on the LAN can forge answers and events
   to a client (but cannot issue requests in its name). Clients treat what
   they receive as untrusted input and never act destructively on an event
-  alone.
+  alone. A client never deletes its stored credentials, and never starts a
+  pairing, because of an error alone (an `UNAUTHENTICATED` or
+  `SESSION_EXPIRED` can be forged): only after its own successful
+  self-revocation, or on a user action.
+- **L3: on the NOVA Runtime v1 the pairing code crosses the LAN.** Its local
+  output channel is the payload's stdout, which payload loaders forward to the
+  connection that sent the payload, so the code travels in cleartext over the
+  LAN while that connection is open. Anyone who can observe that connection
+  (the same observer as in L1) can begin a pairing, read the code and complete
+  it without the user doing anything. Guidance: enable LAN access only on a
+  trusted network, and close the loader connection when you are not pairing
+  (the NOVA Runtime then cannot show a code and refuses to pair).
+- **L4: revoking one other device may be impossible.** A provider that cannot
+  ask the user never grants `ADMIN_OPERATIONS`, and a local way to revoke is
+  optional. On such a provider (the NOVA Runtime v1 on consoles) a lost phone
+  or TV box can only be revoked by itself. Recovery then means resetting all
+  pairings; the provider documents how.
+- **L5: device secrets at rest on the server.** The server keeps every
+  `device_secret` in recoverable form, because it needs it for the HMAC
+  checks. Anything with filesystem access to the console can read them,
+  including an activator's FTP server or another LAN file service, and can then
+  log in as every paired device. Servers use the most restrictive storage
+  available, outside every directory that is served by default. Users: do not
+  run an open FTP (or other file) service while LAN access is enabled, and
+  reset all pairings after an exposure.
+- **L6: pairing and connection slots can be held by a LAN peer.** There is
+  one pending pairing per server (§4.2) and a fixed connection limit (§1).
+  Without logging in, a peer can begin a pairing again each time the previous
+  one expires, so nobody else can pair, and 8 peers that reconnect after each
+  `idle` close can keep a server with the minimum limit full. Both are known
+  limitations of v1: the bounds (120 s pairing lifetime, 30 s idle timeout,
+  `Retry-After`) limit the cost of the attack, not its effect. Recovery is to
+  disable LAN access, or find and remove the peer.
 - What v1 does about it: it assumes a **trusted LAN**; the Bridge binds to
   `127.0.0.1` unless LAN access is enabled in the NOVA configuration (§1);
   online guessing is limited (3 wrong proofs cancel a pairing, which also
-  expires after 120 s; 5 failed authentication attempts per minute per address,
-  §4.3); pairing needs the code from the provider's local output channel
-  (§4.2); scopes are minimal by default (§4.1); devices can be revoked (§4.2).
+  expires after 120 s; 5 failed authentication attempts per minute per IP
+  address or IPv6 /64, §4.3); pairing needs the code from the provider's local
+  output channel (§4.2), which protects only as long as that channel stays
+  local (L3); scopes are minimal by default (§4.1); devices can be revoked
+  (§4.2, L4).
 - TLS (or an authenticated key exchange for pairing) is deferred to a later
   protocol version. It is not part of v1.
 
@@ -271,16 +402,24 @@ Default grant by `client_kind`:
 - **Randomness fails closed.** Every `server_nonce`, `client_nonce`, pairing
   code, `pairing_id` and `device_secret` comes from a cryptographically secure
   random source. If it fails, the peer produces none of them and never falls
-  back to a weaker source: a server answers `auth.pair.begin`,
-  `auth.pair.complete` and `auth.login` with `CAPABILITY_UNAVAILABLE`; a
-  client sends no pairing or login request (NOVA-SDK fails the call locally).
+  back to a weaker source: a server still sends the hello with the placeholder
+  `server_nonce` (§4.3), never accepts `auth.login` on that connection, and
+  answers `auth.pair.begin`, `auth.pair.complete` and `auth.login` with
+  `CAPABILITY_UNAVAILABLE` (retryable); a client sends no pairing or login
+  request (NOVA-SDK fails the call locally).
 - **Local by default.** The Bridge listens on `127.0.0.1` until LAN access is
   enabled (§1).
 - **Minimal scopes.** Defaults are per `client_kind` (§4.1); privileged scopes
   need approval; clients request only what they need.
 - **Secrets.** `device_secret` lives in secure storage on the client and is
-  sent once (§4.2). Proofs and macs are compared in constant time (§4.3).
-  Secrets, proofs, codes and macs are never logged (§4.3).
+  sent once (§4.2). Secure storage means the OS credential store where there
+  is one (an Android Keystore-wrapped key, the Apple Keychain, Windows DPAPI,
+  libsecret), otherwise a file readable only by the user. The secret is
+  excluded from backup and sync, and deleted on unpair. On the server: L5
+  (§4.4). Proofs and macs are compared in constant time (§4.3). Secrets,
+  proofs, codes and macs are never logged (§4.3).
+- **Untrusted text.** `client_name` is cleaned before display or logging
+  (§4.2).
 
 ## 5. Capabilities
 
@@ -299,13 +438,13 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | Method | Scope | Capability id | Notes |
 |---|---|---|---|
 | `auth.pair.begin` / `auth.pair.complete` / `auth.login` | — | — | §4 |
-| `auth.devices.list` | `ADMIN_OPERATIONS` | `auth.devices` | |
+| `auth.devices.list` | `ADMIN_OPERATIONS` | `auth.devices` | always supported and available (§4.2) |
 | `auth.devices.revoke` `{device_id}` | `ADMIN_OPERATIONS` (own device: none) | `auth.devices` | `{revoked: device_id}` (§4.2) |
 | `system.getInfo` | `READ_SYSTEM` | `system.info` | `{bridge_version, protocol_version, platform: ps4\|ps5\|host, firmware?, provider:{id,name,version}}` |
 | `system.getStatus` | `READ_SYSTEM` | `system.status` | `{uptime_ms, connections, lan_enabled}` |
 | `system.getCapabilities` | `READ_SYSTEM` | `system.capabilities` | §5 |
 | `system.getHealth` | `READ_SYSTEM` | `system.health` | `{status: ok\|degraded\|failing, checks:[{id,status,message}]}` |
-| `games.getActive` | `READ_LIBRARY` | `games.active` | `{title_id, name, started_at}` or `null` |
+| `games.getActive` | `READ_LIBRARY` | `games.active` | `{title_id, name, started_at: string\|null}` or `null` |
 | `games.getLibrary` `{cursor?, limit?}` | `READ_LIBRARY` | `games.library` | paginated |
 | `sessions.list` / `sessions.getActive` | `READ_SYSTEM` | `sessions` | Bridge client sessions (metadata only) |
 | `plugins.list` / `plugins.getInfo {id}` / `plugins.getHealth {id}` | `READ_SYSTEM` | `plugins.read` | |
@@ -317,8 +456,8 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | `diagnostics.getReport` | `READ_DIAGNOSTICS` | `diagnostics` | returns job |
 | `notifications.list` / `notifications.acknowledge {id}` | `READ_SYSTEM` | `notifications` | |
 | `events.subscribe {events:[pattern]}` / `events.unsubscribe {events?:[pattern]}` | `READ_SYSTEM` | `events` | §8 |
-| `jobs.get {job_id}` / `jobs.list` | `READ_SYSTEM` | `jobs` | |
-| `jobs.cancel {job_id}` | `MANAGE_JOBS` | `jobs` | |
+| `jobs.get {job_id}` / `jobs.list` | `READ_SYSTEM` | `jobs` | `result` only with the starting method's scope (§7) |
+| `jobs.cancel {job_id}` | `MANAGE_JOBS` + the starting method's scope (§7) | `jobs` | |
 
 There is no shell, memory, process-control or arbitrary-path method, and there
 will not be one in the public API.
@@ -330,6 +469,18 @@ phase, created_at, updated_at, result?, error?}`. Events `job.started`,
 `job.progress`, `job.completed`, `job.failed`, `job.cancelled` carry the job
 object as payload with `correlation_id = job_id`. A repeated
 `idempotency_key` for the same method within 10 min returns the same job.
+
+Jobs are global: a session with `READ_SYSTEM` sees the state of every job
+(`jobs.get`, `jobs.list`, `job.*` events), whichever device started it. A
+job's `result` is included only for sessions that hold the scope of the method
+that started it (`MANAGE_PLUGINS` for `plugins.setEnabled`,
+`READ_DIAGNOSTICS` for `diagnostics.getReport`); other sessions get the job
+without `result`. `jobs.cancel` needs `MANAGE_JOBS` and that scope, otherwise
+`PERMISSION_DENIED`.
+
+`result` by kind: `plugins.setEnabled` → `{id, enabled, effective: "next_load"}`;
+`diagnostics.report` → an object whose members are provider-defined in 1.0
+(clients show it, they do not depend on its members).
 
 ## 8. Events (v1.0)
 
@@ -354,7 +505,8 @@ listed):
 - `system.warning` `{message, title?}`.
 - `system.health_changed` `{status}`: `ok | degraded | failing`, as in
   `system.getHealth`.
-- `job.*`: the job object (§7).
+- `job.*`: the job object (§7), without `result` for a subscriber that lacks
+  the scope of the method that started the job.
 - `update.completed` `{version}`: a NOVA update was installed (when it takes
   effect is up to the provider).
 - `session.started` `{session_id, device_id}`: a device logged in on some
@@ -440,31 +592,38 @@ A nested `"mac"` in params is ordinary data (`seq` 2); this wire text verifies:
 {"id":"c-2","method":"system.getStatus","params":{"note":{"mac":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},"protocol":"nova.bridge","seq":2,"version":"1.0","mac":"571243fabc9e7f7ec6511d2aefde99607cdc947e77203fd1f6643dd699690691"}
 ```
 
-## Appendix B. Result shapes (informative)
+## Appendix B. Result shapes
 
-§6 fixes method names, scopes and capabilities; the shapes below are the ones
-NOVA-SDK 0.1 parses and the mock Bridge returns. Clients ignore unknown fields.
-Paginated results are `{items: [...], next_cursor: string|null}`; `cursor` is
-opaque to clients.
+Normative for 1.0, like the schemas. A member written without a mark is always
+present; `?` marks a member that may be absent; `|null` marks a member that is
+present and may be null. Servers may add members and clients ignore the ones
+they do not know (§9). Paginated results are
+`{items: [...], next_cursor?: string|null}`: an absent `next_cursor` and a null
+one mean the same, the last page. `cursor` is opaque to clients.
+
+Unpaginated lists are bounded (§1): each item is at most 2 KiB of JSON, and a
+server keeps at most 100 jobs (it drops the oldest finished job first), as many
+sessions as its connection limit (at most 64), 64 plugins, 32 profiles and 100
+notifications (it drops the oldest first).
 
 | Method | Result |
 |---|---|
 | `auth.pair.begin` | `{pairing_id, expires_in_ms}` |
 | `auth.pair.complete` | `{device_id, device_secret, granted_scopes[]}` |
-| `auth.devices.list` | `{devices: [{device_id, client_name, client_kind, granted_scopes[], paired_at}]}` |
+| `auth.devices.list` | `{devices: [{device_id, client_name, client_kind, granted_scopes[], paired_at}]}`: the paired devices; revoked ones are not listed |
 | `auth.devices.revoke` | `{revoked: device_id}` |
 | `system.getCapabilities` | `{capabilities: [Capability]}` |
-| `games.getActive` | `{title_id, name, started_at}` or `null` |
+| `games.getActive` | `{title_id, name, started_at: string\|null}` or `null` |
 | `games.getLibrary` | page of `{title_id, name}` |
-| `sessions.list` | `{sessions: [Session]}`; Session = `{session_id, device_id, client_name, client_kind, started_at, active}` |
+| `sessions.list` | `{sessions: [Session]}` (at most the connection limit); Session = `{session_id, device_id, client_name, client_kind, started_at, active}` |
 | `sessions.getActive` | the caller's own Session |
-| `plugins.list` | `{plugins: [{id, name, version, enabled, loaded}]}` |
+| `plugins.list` | `{plugins: [{id, name, version, enabled, loaded}]}` (at most 64) |
 | `plugins.getInfo` | one plugin object; `plugins.getHealth` → health object as `system.getHealth` |
 | `plugins.setEnabled`, `diagnostics.getReport` | Job (§7) |
-| `telemetry.getMetrics` | `{metrics: [Metric]}` |
-| `profiles.list` | `{profiles: [{id, name, description, active}], active_profile}` |
+| `telemetry.getMetrics` | `{metrics: [Metric]}`; Metric = `{id, value: number\|null, unit, ts, quality, source}` (§6; `value` is null when `quality` is `unavailable`) |
+| `profiles.list` | `{profiles: [{id, name, description, active}], active_profile: id\|null}` (at most 32 profiles) |
 | `profiles.get` | one profile; `profiles.apply` / `profiles.reset` → `{active_profile: id\|null}` |
-| `diagnostics.getHealth` | health object; `diagnostics.getLogs` → page of `{ts, level, message, source}` (`level` filter is a minimum: debug < info < warn < error) |
-| `notifications.list` | `{notifications: [{id, ts, level, title, message, acknowledged}]}`; `acknowledge` → `{id, acknowledged: true}` |
+| `diagnostics.getHealth` | health object; `diagnostics.getLogs` → page of `{ts, level: debug\|info\|warn\|error, message, source}` (`level` filter is a minimum: debug < info < warn < error) |
+| `notifications.list` | `{notifications: [{id, ts, level, title, message, acknowledged}]}` (at most 100); `acknowledge` → `{id, acknowledged: true}` |
 | `events.subscribe` / `events.unsubscribe` | `{subscribed: [pattern]}`: the connection's patterns after the call (§8) |
-| `jobs.get` / `jobs.cancel` | Job; `jobs.list` → `{jobs: [Job]}` |
+| `jobs.get` / `jobs.cancel` | Job (§7); `jobs.list` → `{jobs: [Job]}`, every job the server keeps, at most 100 (not paginated in 1.0) |

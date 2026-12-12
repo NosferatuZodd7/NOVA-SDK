@@ -67,6 +67,12 @@ if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_F
                    -- --limits --revoke-self
                    -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100
                       --approve-privileged --with-unavailable-sample)
+  # A short session lifetime: the expiry check (PROTOCOL.md 4.3) must run, and later checks log in again.
+  add_test(NAME conformance.mock_expiry
+           COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --revoke-self
+                   -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100 --session-ttl-ms 8000)
+  set_tests_properties(conformance.mock_expiry PROPERTIES TIMEOUT 120
+                       FAIL_REGULAR_EXPRESSION "SKIP (session\\.expiry|auth\\.revoke_self)")
   # The tool must report failures: a wrong pairing code fails pairing.complete and exits non-zero.
   add_test(NAME conformance.detects_failure
            COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --code 000000

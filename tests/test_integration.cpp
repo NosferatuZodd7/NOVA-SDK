@@ -10,6 +10,7 @@
 #include "nova/mock_bridge.hpp"
 #include "nova/nova_provider.hpp"
 #include "parse.hpp"
+#include "socket_util.hpp"
 #include "nova/protocol.hpp"
 #include "nova_test.hpp"
 
@@ -122,7 +123,172 @@ std::string receive_text(ITransport& t, std::chrono::milliseconds timeout = 2s) 
     return "<timeout>";
 }
 
+// A raw connection logged in as `creds` (hello and login response consumed); nullptr on failure.
+std::unique_ptr<ITransport> raw_login(Env& env, const DeviceCredentials& creds) {
+    auto t = env.raw_transport();
+    if (!t) return nullptr;
+    auto hello = proto::decode_server_message(receive_text(*t));
+    if (!hello) return nullptr;
+    std::string server_nonce = std::get<proto::Event>(*hello.value).payload["server_nonce"];
+    std::string cn = proto::generate_nonce();
+    proto::Request login;
+    login.id = "l";
+    login.method = "auth.login";
+    login.params = {{"device_id", creds.device_id}, {"client_nonce", cn},
+                    {"proof", *proto::login_proof(creds.device_secret, server_nonce, cn)}};
+    if (!t->send(proto::encode(login)) || receive_text(*t).find("\"status\":\"success\"") == std::string::npos)
+        return nullptr;
+    return t;
+}
+
+// A scripted server for client behaviour the mock cannot provoke (forged or hostile answers, PROTOCOL.md L2).
+// Connection 1 accepts the login; every later login gets RATE_LIMITED with `login_error_details`.
+struct ScriptedBridge final : InProcessServer {
+    std::mutex mu;
+    std::vector<std::chrono::steady_clock::time_point> opens;
+    std::map<std::uint64_t, Peer> peers;
+    json login_error_details = json::object();
+
+    std::optional<std::uint64_t> on_open(Peer p) override {
+        std::lock_guard<std::mutex> lock(mu);
+        opens.push_back(std::chrono::steady_clock::now());
+        auto id = std::uint64_t(opens.size());
+        p.deliver(json{{"protocol", "nova.bridge"}, {"version", "1.0"}, {"type", "event"}, {"event", "hello"},
+                       {"event_id", "e-" + std::to_string(id)}, {"schema", "1.0"}, {"ts", "2026-12-12T00:00:00.000Z"},
+                       {"seq", id}, {"source", "nova"},
+                       {"payload", {{"server_nonce", std::string(32, 'a')}, {"bridge_version", "0"},
+                                    {"protocol_versions", {"1.0"}}, {"provider", "x"}}}}
+                      .dump());
+        peers[id] = p;
+        return id;
+    }
+    void on_message(std::uint64_t id, const std::string& text) override {
+        auto req = json::parse(text);
+        json resp = {{"protocol", "nova.bridge"}, {"version", "1.0"}, {"id", req["id"]}};
+        Peer p;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            p = peers[id];
+            if (id == 1) {
+                resp["status"] = "success";
+                resp["result"] = {{"session_expires_in_ms", 3600000}, {"granted_scopes", json::array()},
+                                  {"capabilities", json::array()}};
+            } else {
+                resp["status"] = "error";
+                resp["error"] = {{"code", "RATE_LIMITED"}, {"message", "x"}, {"retryable", true},
+                                 {"details", login_error_details}};
+            }
+        }
+        p.deliver(resp.dump());
+    }
+    void on_close(std::uint64_t) override {}
+    Peer first() {
+        std::lock_guard<std::mutex> lock(mu);
+        return peers[1];
+    }
+    std::vector<std::chrono::steady_clock::time_point> opened() {
+        std::lock_guard<std::mutex> lock(mu);
+        return opens;
+    }
+    ConnectionOptions options() {
+        ConnectionOptions o;
+        o.credentials = DeviceCredentials{"dev-x", std::string(64, 'b')};
+        o.transport_factory = [this] { return make_inprocess_transport(*this); };
+        o.connect_timeout = 1s;
+        o.request_timeout = 1s;
+        o.reconnect.initial_delay = 10ms;
+        o.reconnect.max_delay = 20ms;
+        return o;
+    }
+};
+
 }  // namespace
+
+TEST_CASE(retry_after_is_untrusted_and_honoured) {
+    {
+        // A non-integer retry_after_ms used to throw on the I/O thread and abort the process.
+        ScriptedBridge s;
+        s.login_error_details = {{"retry_after_ms", "soon"}};
+        Client c;
+        REQUIRE(c.connect(s.options()));
+        s.first().close();
+        CHECK(wait_until([&] { return s.opened().size() >= 4; }, 3s));
+        c.disconnect();
+    }
+    // An integer is honoured: reconnect attempts are at least that far apart (backoff alone is 10..20 ms).
+    ScriptedBridge s;
+    s.login_error_details = {{"retry_after_ms", 300}};
+    Client c;
+    REQUIRE(c.connect(s.options()));
+    s.first().close();
+    REQUIRE(wait_until([&] { return s.opened().size() >= 4; }, 5s));
+    c.disconnect();
+    auto t = s.opened();
+    CHECK(t[2] - t[1] >= 280ms);
+    CHECK(t[3] - t[2] >= 280ms);
+}
+
+TEST_CASE(revocation_notice_stops_the_client) {
+    // PROTOCOL.md 4.2: an id-null UNAUTHENTICATED before the close means revoked; the client does not reconnect
+    // (here a reconnect would even find a server that answers).
+    ScriptedBridge s;
+    Client c;
+    REQUIRE(c.connect(s.options()));
+    auto p = s.first();
+    p.deliver(R"({"protocol":"nova.bridge","version":"1.0","id":null,"status":"error",)"
+              R"("error":{"code":"UNAUTHENTICATED","message":"device revoked","retryable":false,"details":{}}})");
+    p.close();
+    CHECK(wait_until([&] { return c.state() == ConnectionState::Disconnected; }));
+    std::this_thread::sleep_for(200ms);
+    CHECK(s.opened().size() == 1u);
+}
+
+TEST_CASE(address_key_rule) {
+    // PROTOCOL.md 4.3: the IP without port; IPv6 by its /64; IPv4-mapped IPv6 as IPv4.
+    CHECK(nova::detail::address_key("192.0.2.7") == "192.0.2.7");
+    CHECK(nova::detail::address_key("::ffff:192.0.2.7") == "192.0.2.7");
+    CHECK(nova::detail::address_key("2001:db8:1:2:3:4:5:6") == "2001:db8:1:2::/64");
+    CHECK(nova::detail::address_key("2001:db8:1:2:ffff::1") == "2001:db8:1:2::/64");
+}
+
+TEST_CASE(login_rate_limit_comes_before_params) {
+    // PROTOCOL.md 3.1 step 10: an address over the failed-auth limit gets RATE_LIMITED even for bad params.
+    Env env;
+    auto creds = env.desktop();
+    auto t = env.raw_transport();
+    REQUIRE(t);
+    receive_text(*t);
+    proto::Request r;
+    r.method = "auth.login";
+    for (int i = 0; i < 5; ++i) {
+        r.id = "f" + std::to_string(i);
+        r.params = {{"device_id", creds.device_id}, {"client_nonce", proto::generate_nonce()}, {"proof", std::string(64, 'e')}};
+        REQUIRE(t->send(proto::encode(r)));
+        CHECK(receive_text(*t).find("UNAUTHENTICATED") != std::string::npos);
+    }
+    r.id = "bad-params";
+    r.params = json::object();
+    REQUIRE(t->send(proto::encode(r)));
+    CHECK(receive_text(*t).find("RATE_LIMITED") != std::string::npos);
+}
+
+TEST_CASE(held_call_past_its_deadline_is_never_sent) {
+    Env env;
+    env.bridge.set_method_delay("auth.login", 600ms);
+    auto creds = env.desktop();
+    Client c;
+    REQUIRE(c.connect(env.options()));
+    auto lf = c.login(creds);
+    CallOptions quick;
+    quick.timeout = 100ms;
+    auto af = c.call("profiles.apply", {{"id", "quiet"}}, quick);
+    CHECK(await(std::move(af)).code() == ErrorCode::DeadlineExceeded);
+    REQUIRE(await(std::move(lf)));
+    std::this_thread::sleep_for(200ms);
+    auto list = await(c.call("profiles.list", json::object()));
+    REQUIRE(list);
+    CHECK((*list)["active_profile"] == "default");  // the timed-out apply was never sent
+}
 
 TEST_CASE(pairing_then_login) {
     Env env;
@@ -142,8 +308,14 @@ TEST_CASE(pairing_then_login) {
     auto ticket = await(c.pair_begin("test tv app", ClientKind::Tv));
     REQUIRE(ticket);
     CHECK(env.bridge.pending_pairing_code() == std::optional<std::string>("246810"));
-    // A second pairing while one is pending is refused.
-    CHECK(await(c.pair_begin("other", ClientKind::Tv)).code() == ErrorCode::Conflict);
+    // A second pairing while one is pending is refused, with the time left (PROTOCOL.md 4.2). The client
+    // does not wait and retry on its own: CONFLICT is not retryable (PROTOCOL.md 3).
+    auto asked = std::chrono::steady_clock::now();
+    auto busy = await(c.pair_begin("other", ClientKind::Tv));
+    CHECK(std::chrono::steady_clock::now() - asked < 1s);
+    CHECK(busy.code() == ErrorCode::Conflict);
+    CHECK(!busy.error().retryable);
+    CHECK(busy.error().details.value("retry_after_ms", 0LL) > 1000);
     auto wrong = await(c.pair_complete(*ticket, "000000"));
     CHECK(wrong.code() == ErrorCode::Unauthenticated);
     auto paired = await(c.pair_complete(*ticket, "246810"));
@@ -190,6 +362,237 @@ TEST_CASE(pairing_three_failures_cancel) {
     auto p = await(c.pair_complete(*t2, "246810"));
     REQUIRE(p);
     CHECK(p->granted_scopes == ScopeSet{Scope::ReadSystem});
+}
+
+TEST_CASE(closing_the_connection_cancels_its_pairing) {
+    Env env;
+    Client b;
+    REQUIRE(b.connect(env.options()));
+    {
+        Client a;
+        REQUIRE(a.connect(env.options()));
+        REQUIRE(await(a.pair_begin("first", ClientKind::Tv)));
+        CHECK(await(b.pair_begin("second", ClientKind::Tv)).code() == ErrorCode::Conflict);
+    }  // a disconnects
+    CHECK(wait_until([&] { return !env.bridge.pending_pairing_code(); }));
+    CHECK(await(b.pair_begin("second", ClientKind::Tv)));
+}
+
+TEST_CASE(client_name_counts_code_points_and_is_shown_safely) {
+    auto cfg = Env::config();
+    std::mutex mu;
+    std::string shown;
+    cfg.on_pairing_code = [&](const std::string&, const std::string& name) {
+        std::lock_guard<std::mutex> lock(mu);
+        shown = name;
+    };
+    Env env(cfg);
+    std::string a64;
+    for (int i = 0; i < 64; ++i) a64 += "\xc3\xa3";  // 64 code points, 128 bytes
+    {
+        Client c;
+        REQUIRE(c.connect(env.options()));
+        CHECK(await(c.pair_begin(a64 + "\xc3\xa3", ClientKind::Tv)).code() == ErrorCode::InvalidRequest);
+        REQUIRE(await(c.pair_begin(a64, ClientKind::Tv)));
+        std::lock_guard<std::mutex> lock(mu);
+        CHECK(shown == a64);
+    }
+    CHECK(wait_until([&] { return !env.bridge.pending_pairing_code(); }));
+    Client c;
+    REQUIRE(c.connect(env.options()));
+    // ESC, CR/LF and a right-to-left override are removed before the name reaches the local output.
+    REQUIRE(await(c.pair_begin("tv\x1b[2J\r\n\xe2\x80\xae" "box", ClientKind::Tv)));
+    std::lock_guard<std::mutex> lock(mu);
+    CHECK(shown == "tv[2Jbox");
+}
+
+TEST_CASE(calls_made_during_login_wait_for_it) {
+    // PROTOCOL.md 4.3: nothing is sent between auth.login and its response; the client holds such calls.
+    Env env;
+    auto creds = env.desktop();
+    Client c;
+    REQUIRE(c.connect(env.options()));
+    auto lf = c.login(creds);
+    auto gf = c.system().get_info();
+    auto sf = c.system().get_status();
+    REQUIRE(await(std::move(lf)));
+    auto info = await(std::move(gf));
+    REQUIRE(info);
+    CHECK(info->firmware.has_value());  // sent signed, after the login
+    CHECK(await(std::move(sf)));
+    CHECK(c.state() == ConnectionState::Authenticated);
+    CHECK(env.bridge.connection_count() == 1u);
+    // After a failed login the held calls go out unsigned, as before login.
+    Client d;
+    REQUIRE(d.connect(env.options()));
+    auto bad = d.login(DeviceCredentials{"dev-unknown", std::string(64, 'a')});
+    auto pre = d.system().get_info();
+    CHECK(await(std::move(bad)).code() == ErrorCode::Unauthenticated);
+    auto reduced = await(std::move(pre));
+    REQUIRE(reduced);
+    CHECK(!reduced->firmware.has_value());
+}
+
+TEST_CASE(login_timeout_closes_instead_of_sending_unsigned) {
+    // API.md: when login() times out its outcome is unknown; the held calls fail, they are not sent unsigned.
+    Env env;
+    env.bridge.set_method_delay("auth.login", 1000ms);
+    auto creds = env.desktop();
+    Client c;
+    auto o = env.options();
+    o.request_timeout = 200ms;
+    o.reconnect.enabled = false;
+    REQUIRE(c.connect(o));
+    auto lf = c.login(creds);
+    CallOptions longer;
+    longer.timeout = 3s;
+    auto gf = c.call("system.getInfo", json::object(), longer);
+    CHECK(await(std::move(lf)).code() == ErrorCode::DeadlineExceeded);
+    auto g = await(std::move(gf));
+    CHECK(g.code() == ErrorCode::TransportError);
+    CHECK(!g.ok() && g.error().retryable);
+    CHECK(c.state() == ConnectionState::Disconnected);
+    CHECK(wait_until([&] { return env.bridge.connection_count() == 0u; }));
+}
+
+TEST_CASE(prelogin_idle_timeout) {
+    // PROTOCOL.md 1: closed without a login in time, except while the connection's pairing is live.
+    auto cfg = Env::config();
+    cfg.prelogin_timeout = 300ms;
+    cfg.pairing_ttl = 1000ms;
+    Env env(cfg);
+    auto idle = env.raw_transport();
+    auto pairing = env.raw_transport();
+    REQUIRE(idle);
+    REQUIRE(pairing);
+    receive_text(*idle);
+    receive_text(*pairing);
+    proto::Request r;
+    r.id = "p";
+    r.method = "auth.pair.begin";
+    r.params = {{"client_name", "x"}, {"client_kind", "tv"}, {"client_nonce", proto::generate_nonce()}};
+    REQUIRE(pairing->send(proto::encode(r)));
+    CHECK(receive_text(*pairing).find("\"status\":\"success\"") != std::string::npos);
+    Client logged_in;
+    REQUIRE(logged_in.connect(env.options(env.tv())));
+    CHECK(receive_text(*idle) == "<closed>");
+    r.id = "i";
+    r.method = "system.getInfo";
+    r.params = json::object();
+    REQUIRE(pairing->send(proto::encode(r)));  // still open: its pairing is live
+    CHECK(receive_text(*pairing).find("\"status\":\"success\"") != std::string::npos);
+    CHECK(receive_text(*pairing, 3s) == "<closed>");  // pairing over, then the timeout again
+    CHECK(logged_in.state() == ConnectionState::Authenticated);
+}
+
+TEST_CASE(connection_limit_answers_503) {
+    auto cfg = Env::config();
+    cfg.max_connections = 8;
+    Env env(cfg);
+    if (!use_tcp()) {  // the in-process transport refuses without an HTTP status
+        std::vector<std::unique_ptr<ITransport>> open;
+        for (int i = 0; i < 8; ++i) {
+            open.push_back(env.raw_transport());
+            REQUIRE(open.back());
+        }
+        CHECK(!env.raw_transport());
+        open.pop_back();
+        CHECK(env.raw_transport() != nullptr);
+        return;
+    }
+    std::vector<std::unique_ptr<ITransport>> held;
+    for (int i = 0; i < 8; ++i) {
+        held.push_back(env.raw_transport());
+        REQUIRE(held.back());
+    }
+    CHECK(wait_until([&] { return env.bridge.connection_count() == 8u; }));
+    Endpoint ep;
+    ep.port = env.port;
+    auto r = make_websocket_transport()->connect(ep, 2s);
+    CHECK(r.code() == ErrorCode::TransportError);
+    CHECK(r.error().details.value("http_status", 0) == 503);
+    CHECK(r.error().details.value("retry_after_ms", 0LL) == 1000);
+    // PROVIDER.md 6: a full Bridge is unreachable (retry later), not "not a NOVA Bridge".
+    provider::NovaProviderOptions po;
+    po.endpoint = env.options().endpoint;
+    po.timeout = 2s;
+    provider::NovaProvider nova(po);
+    auto d = nova.detect();
+    REQUIRE(!d.ok());
+    CHECK(d.error().kind == provider::ErrorKind::Unreachable);
+    CHECK(d.error().retryable);
+    held.pop_back();
+    CHECK(wait_until([&] { return env.bridge.connection_count() == 7u; }));
+    CHECK(make_websocket_transport()->connect(ep, 2s));
+}
+
+TEST_CASE(no_randomness_placeholder_hello) {
+    if (use_tcp()) return;  // the client's own WebSocket handshake needs randomness too
+    Env env;
+    auto creds = env.desktop();
+    proto::set_random_source([](void*, std::size_t) { return false; });
+    auto t = env.raw_transport();
+    proto::set_random_source({});
+    REQUIRE(t);
+    auto hello = proto::decode_server_message(receive_text(*t));
+    REQUIRE(hello);
+    CHECK(std::get<proto::Event>(*hello.value).payload["server_nonce"] == std::string(32, '0'));
+    proto::Request r;
+    r.id = "p";
+    r.method = "auth.pair.begin";
+    r.params = {{"client_name", "x"}, {"client_kind", "tv"}, {"client_nonce", proto::generate_nonce()}};
+    REQUIRE(t->send(proto::encode(r)));
+    auto resp = receive_text(*t);
+    CHECK(resp.find("CAPABILITY_UNAVAILABLE") != std::string::npos);
+    CHECK(resp.find("\"retryable\":true") != std::string::npos);
+    // A correct proof over the placeholder is still refused.
+    std::string cn = proto::generate_nonce();
+    r.id = "l";
+    r.method = "auth.login";
+    r.params = {{"device_id", creds.device_id}, {"client_nonce", cn},
+                {"proof", *proto::login_proof(creds.device_secret, std::string(32, '0'), cn)}};
+    REQUIRE(t->send(proto::encode(r)));
+    CHECK(receive_text(*t).find("CAPABILITY_UNAVAILABLE") != std::string::npos);
+}
+
+TEST_CASE(job_results_follow_the_starting_scope) {
+    // PROTOCOL.md 7: job state is visible with READ_SYSTEM; the result and jobs.cancel need the starter's scope.
+    auto cfg = Env::config();
+    cfg.job_step_interval = 300ms;
+    Env env(cfg);
+    Recorder starter_events, reader_events;  // declared before the clients: handlers must outlive them
+    Client starter, reader, canceller;
+    REQUIRE(starter.connect(env.options(env.desktop(true))));
+    REQUIRE(reader.connect(env.options(env.bridge.add_device("ro", ClientKind::Tv, ScopeSet{Scope::ReadSystem}))));
+    REQUIRE(canceller.connect(env.options(env.desktop())));  // MANAGE_JOBS, no MANAGE_PLUGINS
+    auto plug = await(starter.call("plugins.setEnabled", {{"id", "sample.overlay"}, {"enabled", false}}));
+    REQUIRE(plug);
+    std::string plug_id = (*plug)["job_id"];
+    CHECK(await(canceller.call("jobs.cancel", {{"job_id", plug_id}})).code() == ErrorCode::PermissionDenied);
+    REQUIRE(await(starter.subscribe({"job.*"}, starter_events.handler())));
+    REQUIRE(await(reader.subscribe({"job.*"}, reader_events.handler())));
+    auto report = await(starter.call("diagnostics.getReport", json::object()));
+    REQUIRE(report);
+    std::string id = (*report)["job_id"];
+    CHECK(wait_until([&] {
+        auto j = await(starter.call("jobs.get", {{"job_id", id}}));
+        return j && (*j)["state"] == "completed" && j->contains("result");
+    }, 10s));
+    auto seen = await(reader.call("jobs.get", {{"job_id", id}}));
+    REQUIRE(seen);
+    CHECK((*seen)["state"] == "completed");
+    CHECK(!seen->contains("result"));
+    auto listed = await(reader.call("jobs.list", json::object()));
+    REQUIRE(listed);
+    for (const auto& j : (*listed)["jobs"]) CHECK(!j.contains("result"));
+    auto completed = [&](Recorder& r) -> std::optional<EventMessage> {
+        for (const auto& e : r.snapshot())
+            if (e.name == "job.completed" && e.correlation_id == id) return e;
+        return std::nullopt;
+    };
+    CHECK(wait_until([&] { return completed(starter_events) && completed(reader_events); }));
+    CHECK(completed(starter_events) && completed(starter_events)->payload.contains("result"));
+    CHECK(completed(reader_events) && !completed(reader_events)->payload.contains("result"));
 }
 
 TEST_CASE(bad_credentials) {
@@ -568,8 +971,15 @@ TEST_CASE(revocation_closes_and_stops_reconnect) {
     Client admin, victim;
     REQUIRE(admin.connect(env.options(env.desktop(true))));
     REQUIRE(victim.connect(env.options(victim_creds)));
+    auto raw = raw_login(env, victim_creds);
+    REQUIRE(raw);
     CHECK(await(admin.devices().revoke(victim_creds.device_id)));
     CHECK(wait_until([&] { return victim.state() == ConnectionState::Disconnected; }));
+    // PROTOCOL.md 4.2: every connection of the device gets an id-null UNAUTHENTICATED, then the close.
+    auto notice = receive_text(*raw);
+    CHECK(notice.find("\"id\":null") != std::string::npos);
+    CHECK(notice.find("UNAUTHENTICATED") != std::string::npos);
+    CHECK(receive_text(*raw) == "<closed>");
     CHECK(await(admin.devices().revoke(victim_creds.device_id)).code() == ErrorCode::NotFound);
 }
 
@@ -635,36 +1045,26 @@ TEST_CASE(raw_invalid_messages_and_limits) {
 }
 
 TEST_CASE(session_expiry_raw) {
-    // PROTOCOL.md 4.3: after expiry a signed request gets SESSION_EXPIRED; the next message closes the connection.
+    // PROTOCOL.md 4.3: at expiry the server sends an id-null SESSION_EXPIRED, publishes session.ended and closes.
     auto cfg = Env::config();
-    cfg.session_ttl = 200ms;
+    cfg.session_ttl = 300ms;
     Env env(cfg);
+    Recorder ended;  // declared before the client: handlers must outlive it
+    Client watcher;  // logs in later, so its session outlives the raw one
     auto creds = env.desktop();
-    auto t = env.raw_transport();
+    auto t = raw_login(env, creds);
     REQUIRE(t);
-    auto hello = proto::decode_server_message(receive_text(*t));
-    REQUIRE(hello);
-    std::string server_nonce = std::get<proto::Event>(*hello.value).payload["server_nonce"];
-    std::string cn = proto::generate_nonce();
-    proto::Request login;
-    login.id = "l";
-    login.method = "auth.login";
-    login.params = {{"device_id", creds.device_id}, {"client_nonce", cn},
-                    {"proof", *proto::login_proof(creds.device_secret, server_nonce, cn)}};
-    REQUIRE(t->send(proto::encode(login)));
-    CHECK(receive_text(*t).find("\"status\":\"success\"") != std::string::npos);
-    auto key = *proto::derive_session_key(creds.device_secret, server_nonce, cn);
-    std::this_thread::sleep_for(300ms);
-    proto::Request r;
-    r.id = "r1";
-    r.method = "system.getStatus";
-    REQUIRE(t->send(proto::sign_request(r, 1, key)));
-    auto resp = receive_text(*t);
+    REQUIRE(watcher.connect(env.options(env.desktop())));
+    REQUIRE(await(watcher.subscribe({"session.ended"}, ended.handler())));
+    auto resp = receive_text(*t);  // nothing sent: the server speaks first
+    CHECK(resp.find("\"id\":null") != std::string::npos);
     CHECK(resp.find("SESSION_EXPIRED") != std::string::npos);
-    CHECK(resp.find("\"retryable\":false") != std::string::npos);
-    r.id = "r2";
-    t->send(proto::sign_request(r, 2, key));
     CHECK(receive_text(*t) == "<closed>");
+    CHECK(wait_until([&] {
+        for (const auto& e : ended.snapshot())
+            if (e.payload.value("device_id", "") == creds.device_id) return true;
+        return false;
+    }));
 }
 
 TEST_CASE(session_expiry_client_logs_in_again) {
@@ -673,10 +1073,14 @@ TEST_CASE(session_expiry_client_logs_in_again) {
     Env env(cfg);
     Client c;
     REQUIRE(c.connect(env.options(env.desktop())));
+    auto first = await(c.sessions().get_active());
+    REQUIRE(first);
     std::this_thread::sleep_for(600ms);
-    CHECK(await(c.system().get_status()).code() == ErrorCode::SessionExpired);
     // The client drops the expired connection, reconnects and logs in with its stored credentials.
-    CHECK(wait_until([&] { return c.state() == ConnectionState::Authenticated && bool(await(c.system().get_status())); }));
+    CHECK(wait_until([&] {
+        auto now = await(c.sessions().get_active());
+        return c.state() == ConnectionState::Authenticated && now && now->session_id != first->session_id;
+    }));
 }
 
 TEST_CASE(rate_limit) {
@@ -872,7 +1276,8 @@ TEST_CASE(nova_error_mapping) {
     CHECK(kind(ErrorCode::CapabilityUnsupported) == ErrorKind::NotSupported);
     CHECK(kind(ErrorCode::Unauthenticated) == ErrorKind::AuthRequired);
     CHECK(kind(ErrorCode::PermissionDenied) == ErrorKind::AuthRequired);
-    CHECK(kind(ErrorCode::SessionExpired) == ErrorKind::AuthRequired);
+    CHECK(kind(ErrorCode::SessionExpired) == ErrorKind::Unreachable);  // logs in again by itself; never re-pair
+    CHECK(provider::from_nova_error(make_error(ErrorCode::SessionExpired, "x")).retryable);
     CHECK(kind(ErrorCode::TransportError) == ErrorKind::Unreachable);
     CHECK(kind(ErrorCode::Cancelled) == ErrorKind::Unreachable);
     CHECK(kind(ErrorCode::ProtocolError) == ErrorKind::ProviderChanged);

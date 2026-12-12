@@ -37,11 +37,13 @@
       "maximum": 3600000
     },
     "seq": {
+      "description": "Required after login, with mac (section 4.3). Before login optional; if present it must still be an integer of at least 1, and its value is not checked.",
       "type": "integer",
       "minimum": 1,
       "maximum": 9007199254740991
     },
     "mac": {
+      "description": "Required after login, with seq, as the last member (section 4.3). Before login optional; if present it must still be a string, and its value is not checked.",
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
@@ -50,13 +52,5 @@
       "minLength": 1,
       "maxLength": 128
     }
-  },
-  "dependentRequired": {
-    "seq": [
-      "mac"
-    ],
-    "mac": [
-      "seq"
-    ]
   }
 }

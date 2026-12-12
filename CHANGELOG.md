@@ -49,6 +49,81 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   `pairing.unknown_scope_ignored`, `auth.revoke_other_denied`,
   `events.subscription_limit`.
 
+### Changed (contract, v1 freeze candidate 2: freeze review)
+- §4.3: at session expiry the server sends an unsolicited `SESSION_EXPIRED`
+  with `"id":null`, publishes `session.ended` and closes (1008 `expired`); it
+  no longer waits for the next message. A client sends nothing between
+  `auth.login` and its response; servers handle requests in order. The first
+  signed `seq` may be any value of at least 1.
+- §4.2: the local output channel is readable only with local access (never
+  klog or a network log service). `client_name` is cleaned of control and
+  bidi characters before display or logging. A second `auth.pair.begin` gets
+  `CONFLICT` with `details.retry_after_ms`; closing the connection that began
+  a pairing cancels it. `auth.devices` is supported and available on every
+  server. Revoked devices' connections get an id-null `UNAUTHENTICATED`, then
+  a 1008 `revoked` close.
+- §1: at least 8 connections, then HTTP 503 with `Retry-After`; 30 s
+  pre-login idle timeout; an upgrade with an `Origin` header gets HTTP 403;
+  close codes 1008 (`replay`, `revoked`, `expired`, `idle`) and 1001 on
+  shutdown; the 256 KiB and depth-32 limits apply to server messages too.
+- §2: string lengths count Unicode code points; integers have no fraction or
+  exponent; pre-login `seq`/`mac` must be well-formed if present (values not
+  checked); a server message is an event iff `type` is `"event"`. Fixed the
+  error and event examples. §3: `retryable` always equals the table and means
+  "a later call may succeed".
+- §3.1: step 2 is the per-connection limits only; the order of the auth
+  methods' errors is fixed (no randomness, failed-auth limit, params, then
+  `CONFLICT`/`NOT_FOUND`/`UNAUTHENTICATED`); `RATE_LIMITED` carries the
+  request id when it can be read.
+- §4.1: the kind's default set caps the non-privileged scopes. §4.3: the
+  remote address is the IP address (IPv6: /64). §4.5: the hello carries a
+  placeholder `server_nonce` when randomness fails; "secure storage" defined.
+  §7: job state is global, `result` and `jobs.cancel` need the starting
+  method's scope.
+- §4.4: L2 covers responses (never delete credentials on an error alone); new
+  L3 (the NOVA Runtime's pairing code on the loader stream), L4 (revoking one
+  other device may be impossible), L5 (device secrets at rest).
+- Appendix B is normative; an absent `next_cursor` equals null.
+  `request.schema.json` drops `dependentRequired`.
+- §3: `details.retry_after_ms` may accompany a non-retryable error (when a
+  user-started attempt can succeed); clients never retry those on their own.
+- Client: calls made during `login()` are held and sent after its response
+  (if `login()` times out, the connection closes and they fail with
+  `TRANSPORT_ERROR` instead);
+  an id-null `UNAUTHENTICATED` stops reconnecting; a 503's `Retry-After` sets
+  the reconnect delay; events are recognised by `type == "event"`.
+  NovaProvider maps `SESSION_EXPIRED` to `unreachable` (retryable) and a 503 to
+  `unreachable`. New `nova::protocol::utf8_length` and `display_safe`.
+- Mock Bridge and `nova-conformance` follow all of the above (new mock
+  options `max_connections`, `prelogin_timeout`, `--session-ttl-ms`,
+  `--max-connections`; new checks `transport.origin_refused`,
+  `pairing.client_name_code_points`, `pairing.close_cancels`,
+  `login.check_order`, `login.pipelined_signed`, `session.expiry`,
+  `limits.connections`, `auth.revoke_notice`).
+- Second review: §1 the `idle` close of a connection that never logged in has
+  no preceding error (the "rely on the error" rule is for sessions); the
+  connection limit is 8..64; only the lists Appendix B marks as pages are
+  paginated, and Appendix B bounds the others (100 jobs, sessions up to the
+  connection limit, 64 plugins, 32 profiles, 100 notifications, items of at
+  most 2 KiB). §4.3: requests are started in order and may complete out of
+  order, except `auth.login`, which completes before any later request is
+  checked. §4.2: a server rejects a `client_name` with control or bidi
+  characters or cleans it before storing it, so republished names are clean.
+  §4.4: new L6 (pairing and connection slots can be held by a LAN peer).
+  §6: `games.getActive` `started_at` is `string|null`.
+- Client (second review): a non-integer `retry_after_ms` in a 503 no longer
+  aborts the app; it is ignored, and an integer is clamped to 0..300000 ms. A
+  held call whose deadline passes before the login answers is never sent. A
+  revoked device no longer reconnects from the I/O loop. The server's remote
+  address key (IPv4, or IPv6 /64) has a unit test. API.md: a request racing
+  the expiry close may fail with `TRANSPORT_ERROR`.
+- Mock Bridge (second review): the connection slot is reserved during the
+  capacity check (no 101 after the limit is reached); `client_name` is
+  cleaned at intake; a pending `auth.login` delays later requests on its
+  connection (also with `set_method_delay`); at most 100 jobs are kept;
+  `--max-connections` accepts 8..64. New conformance check
+  `limits.idle_timeout` (with `--limits`).
+
 ### Changed (breaking for the draft protocol)
 - MAC canonical form: `mac` is now the last member of the request and the
   receiver takes it from the end of the text, so a `"mac"` nested in params no
@@ -56,8 +131,9 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   follow it; requests signed by NOVA-SDK 0.1.0 (`mac` before `params`) are
   rejected with `REPLAY_DETECTED`. New Appendix A vectors.
 - An expired session now answers `SESSION_EXPIRED` (new wire code 16,
-  `NOVA_ERR_SESSION_EXPIRED`, not retryable) instead of `UNAUTHENTICATED`, then
-  closes on the next message; the C++ client reconnects and logs in again.
+  `NOVA_ERR_SESSION_EXPIRED`, not retryable) instead of `UNAUTHENTICATED`, and
+  the connection closes (see "freeze candidate 2" above); the C++ client
+  reconnects and logs in again.
 - `session.reconnecting` removed from the v1 event list.
 
 ### Added

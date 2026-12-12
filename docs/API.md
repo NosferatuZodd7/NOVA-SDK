@@ -60,15 +60,29 @@ pairing, login and the reduced `system.getInfo` work.
 auto ticket = client.pair_begin("Living room TV", nova::ClientKind::Tv).get();
 // the provider shows a 6-digit code on its local output channel (PROTOCOL.md 4.2)
 auto paired = client.pair_complete(*ticket, code_from_user).get();
-// store paired->credentials in secure storage
+// store paired->credentials in secure storage (PROTOCOL.md 4.5)
 auto login = client.login(paired->credentials).get();
 ```
+
+Calls made while `login()` is pending are held and sent after its response,
+signed if the login succeeded (PROTOCOL.md 4.3). If `login()` times out
+(`DEADLINE_EXCEEDED`, outcome unknown), the client closes the connection instead
+of sending the held calls unsigned; they fail with `TRANSPORT_ERROR`
+(retryable; `unreachable` in ConsoleProvider terms).
 
 `pair_begin` requests the kind's default scopes unless a `ScopeSet` is passed.
 `MANAGE_PLUGINS` and `ADMIN_OPERATIONS` are only granted if approved through
 the provider (some never grant them); check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
 connection that ran `pair_begin`: if the client reconnects in between, the
-pairing answers `NOT_FOUND` and has to be started again.
+pairing answers `NOT_FOUND` and has to be started again (closing that
+connection cancels the pairing). While another pairing is pending,
+`pair_begin` fails with `CONFLICT` (not retryable) and `details.retry_after_ms`;
+the client never retries it on its own, so offer the user a new attempt after
+that time.
+`client_name` (1..64 code points) is shown on the provider's output; names
+received from the Bridge (`devices().list()`, `sessions()`, `device.connected`)
+are untrusted text: pass them through `nova::protocol::display_safe` before
+you display or log them (PROTOCOL.md 4.2).
 
 ### Domain APIs
 
@@ -124,10 +138,16 @@ After a successful `connect()`, a lost connection fails pending requests with
 `TRANSPORT_ERROR`, switches to `Reconnecting` and retries with exponential
 backoff (`initial_delay` × `multiplier`ⁿ, capped at `max_delay`, scaled by a
 random factor in `[1 - jitter, 1]`). `disconnect()` cancels the wait
-immediately. If login is rejected with `UNAUTHENTICATED` (device revoked) or
-`max_attempts` is reached, the client goes to `Disconnected`. When the session
-expires, the request that discovers it fails with `SESSION_EXPIRED`; the client
-then drops the connection and reconnects and logs in the same way.
+immediately. If login is rejected with `UNAUTHENTICATED`, the Bridge reports
+the device revoked (an `UNAUTHENTICATED` with `"id":null`), or `max_attempts`
+is reached, the client goes to `Disconnected`; it never deletes credentials
+(that is the app's decision, on a user action). When the session expires the
+Bridge says so (`SESSION_EXPIRED` with `"id":null`) and closes; a request sent
+at that moment fails with `SESSION_EXPIRED`, or with `TRANSPORT_ERROR` when it
+races the close. The client then reconnects and logs
+in the same way. A Bridge that is full answers HTTP 503: the transport error has
+`details.http_status` 503 and `details.retry_after_ms`, and the reconnect waits
+at least that long.
 
 ### Transports
 

@@ -19,6 +19,7 @@ namespace proto = protocol;
 using nlohmann::json;
 using Clock = std::chrono::steady_clock;
 using proto::ErrorInfo;
+namespace close_code = proto::ws::close_code;
 
 namespace {
 
@@ -49,7 +50,8 @@ const json& param(const proto::Request& r, const char* key) {
 
 std::string param_str(const proto::Request& r, const char* key, std::size_t max_len = 128) {
     const json& v = param(r, key);
-    if (!v.is_string() || v.get<std::string>().empty() || v.get<std::string>().size() > max_len)
+    // PROTOCOL.md 2: lengths count Unicode code points.
+    if (!v.is_string() || v.get<std::string>().empty() || proto::utf8_length(v.get<std::string>()) > max_len)
         throw Fail(ErrorCode::InvalidRequest, std::string("param must be a non-empty string: ") + key);
     return v.get<std::string>();
 }
@@ -104,8 +106,9 @@ struct MockBridge::Impl {
         Peer peer;
         std::string server_nonce;
         bool authed = false;
-        bool expired = false;  // SESSION_EXPIRED was sent; the next message closes the connection
         bool login_done = false;
+        bool no_rng = false;  // the hello carried the placeholder server_nonce (PROTOCOL.md 4.5)
+        Clock::time_point idle_deadline;  // pre-login idle timeout (PROTOCOL.md 1)
         std::string device_id;
         ScopeSet scopes;
         proto::Digest256 key{};
@@ -115,6 +118,8 @@ struct MockBridge::Impl {
         std::vector<std::string> patterns;
         double tokens = 40;
         int in_flight = 0;  // delayed requests not answered yet
+        bool login_in_flight = false;     // a delayed auth.login: later requests wait for it (PROTOCOL.md 4.3)
+        std::deque<std::string> waiting;  // requests that arrived meanwhile
         Clock::time_point last_refill = Clock::now();
     };
     struct Pairing {
@@ -139,6 +144,8 @@ struct MockBridge::Impl {
     std::map<std::string, Device> devices;
     std::optional<Pairing> pairing;
     std::map<std::string, JobRec> jobs;
+    std::deque<std::string> job_order;  // oldest first, for the jobs.list bound (PROTOCOL.md Appendix B)
+    std::size_t reserved = 0;           // connection slots held by WebSocket upgrades in progress
     std::uint64_t next_job = 1, event_seq = 0, next_session = 1;
     std::string instance = proto::random_hex(4);
     Clock::time_point started = Clock::now();
@@ -240,28 +247,81 @@ struct MockBridge::Impl {
         return e;
     }
 
-    void broadcast(const std::string& name, json payload, std::optional<std::string> cid = std::nullopt) {
-        auto text = proto::encode(make_event(name, std::move(payload), std::move(cid)));
+    // `result_scope`: subscribers without it get the payload without "result" (PROTOCOL.md 7).
+    void broadcast(const std::string& name, json payload, std::optional<std::string> cid = std::nullopt,
+                   std::optional<Scope> result_scope = std::nullopt) {
+        auto e = make_event(name, std::move(payload), std::move(cid));
+        auto text = proto::encode(e);
+        std::string redacted = text;
+        if (result_scope && e.payload.is_object() && e.payload.erase("result")) redacted = proto::encode(e);
         for (auto& [id, c] : conns) {
             if (!c.authed) continue;
             for (const auto& p : c.patterns)
                 if (proto::event_pattern_matches(p, name)) {
-                    send(c, text);
+                    send(c, !result_scope || c.scopes.has(*result_scope) ? text : redacted);
                     break;
                 }
         }
     }
 
-    void close_conn(std::uint64_t id) {
+    // Reason tokens and codes: PROTOCOL.md 1 (1008 replay/revoked/expired/idle, 1001 shutdown).
+    void close_conn(std::uint64_t id, std::uint16_t code = close_code::GoingAway, const std::string& reason = "shutdown") {
         auto it = conns.find(id);
         if (it == conns.end()) return;
         auto peer = it->second.peer;
-        bool authed = it->second.authed, expired = it->second.expired;
+        bool authed = it->second.authed;
         std::string dev = it->second.device_id, sid = it->second.session_id;
         conns.erase(it);
-        peer.close();
-        if (authed) broadcast("session.ended", {{"session_id", sid}, {"device_id", dev}});
-        if (authed || expired) broadcast("device.disconnected", {{"device_id", dev}});
+        if (pairing && pairing->conn == id) pairing.reset();  // PROTOCOL.md 4.2: the close cancels its pairing
+        if (peer.close_with) peer.close_with(code, reason);
+        else peer.close();
+        if (authed) {
+            broadcast("session.ended", {{"session_id", sid}, {"device_id", dev}});
+            broadcast("device.disconnected", {{"device_id", dev}});
+        }
+    }
+
+    // PROTOCOL.md 4.3: at expiry the server says so (id null), publishes session.ended and closes.
+    void expire(std::uint64_t cid, const std::string& sid) {
+        auto it = conns.find(cid);
+        if (it == conns.end() || !it->second.authed || it->second.session_id != sid) return;
+        respond(it->second, proto::Response::failure(std::nullopt, ErrorInfo::make(ErrorCode::SessionExpired, "session expired")));
+        close_conn(cid, close_code::PolicyViolation, "expired");
+    }
+
+    // PROTOCOL.md 1: a connection that has not logged in within prelogin_timeout is closed, except
+    // while it owns a live pairing; the timeout restarts when that pairing ends.
+    void idle_check(std::uint64_t cid) {
+        auto it = conns.find(cid);
+        if (it == conns.end() || it->second.login_done) return;
+        auto& c = it->second;
+        auto now = Clock::now();
+        if (pairing && pairing->conn == cid && now < pairing->expires)
+            c.idle_deadline = std::max(c.idle_deadline, pairing->expires + cfg.prelogin_timeout);
+        if (now >= c.idle_deadline) return close_conn(cid, close_code::PolicyViolation, "idle");
+        schedule_idle(cid, c);
+    }
+    void schedule_idle(std::uint64_t cid, const Conn& c) {
+        auto wait = std::chrono::duration_cast<std::chrono::milliseconds>(c.idle_deadline - Clock::now());
+        schedule(wait + std::chrono::milliseconds(1), [this, cid] { idle_check(cid); });
+    }
+    // The pairing owned by `c` ended: its pre-login timeout starts again.
+    void end_pairing(std::uint64_t cid, Conn& c) {
+        pairing.reset();
+        c.idle_deadline = Clock::now() + cfg.prelogin_timeout;
+        schedule_idle(cid, c);
+    }
+
+    std::optional<Scope> method_scope(const std::string& method) const {
+        auto* mi = proto::find_method(method);
+        return mi ? mi->scope : std::nullopt;
+    }
+    // PROTOCOL.md 7: job state is visible with READ_SYSTEM; its result only with the starting method's scope.
+    json job_view(const JobRec& r, const Conn& c) const {
+        json j = proto::to_json(r.job);
+        auto sc = method_scope(r.method);
+        if (sc && !c.scopes.has(*sc)) j.erase("result");
+        return j;
     }
 
     // ---------------------------------------------------------------- capabilities
@@ -305,6 +365,15 @@ struct MockBridge::Impl {
         rec.enable = enable;
         std::string id = rec.job.job_id;
         jobs.emplace(id, rec);
+        job_order.push_back(id);
+        // Keep at most 100 jobs: drop the oldest finished one.
+        if (jobs.size() > 100)
+            for (auto it = job_order.begin(); it != job_order.end(); ++it)
+                if (proto::is_terminal(jobs.at(*it).job.state)) {
+                    jobs.erase(*it);
+                    job_order.erase(it);
+                    break;
+                }
         schedule(cfg.job_step_interval, [this, id] { step_job(id); });
         return proto::to_json(rec.job);
     }
@@ -324,7 +393,8 @@ struct MockBridge::Impl {
             j.progress = std::min(1.0, double(r.step) / double(std::max(1, cfg.job_steps)));
             if (r.step >= cfg.job_steps) {
                 finish_job(r);
-                broadcast(std::string(proto::job_event_name(j.state, false)), proto::to_json(j), j.job_id);
+                broadcast(std::string(proto::job_event_name(j.state, false)), proto::to_json(j), j.job_id,
+                          method_scope(r.method));
                 return;
             }
             broadcast("job.progress", proto::to_json(j), j.job_id);
@@ -359,9 +429,12 @@ struct MockBridge::Impl {
 
     json handle(std::uint64_t cid, Conn& c, const proto::Request& req, std::vector<std::function<void()>>& after) {
         const std::string& m = req.method;
+        // PROTOCOL.md 3.1 step 10 / 4.5: no secure randomness on this connection comes first.
+        if (c.no_rng && m.compare(0, 5, "auth.") == 0)
+            throw Fail(ErrorCode::CapabilityUnavailable, "no secure random source");
         if (m == "auth.pair.begin") return pair_begin(cid, req);
         if (m == "auth.pair.complete") return pair_complete(cid, c, req);
-        if (m == "auth.login") return login(c, req);
+        if (m == "auth.login") return login(cid, c, req);
         if (m == "auth.devices.list") {
             json out = json::array();
             for (const auto& [id, d] : devices)
@@ -376,7 +449,11 @@ struct MockBridge::Impl {
                 std::vector<std::uint64_t> victims;
                 for (const auto& [k, cc] : conns)
                     if (cc.device_id == id) victims.push_back(k);
-                for (auto k : victims) close_conn(k);
+                // PROTOCOL.md 4.2: an id-null UNAUTHENTICATED, then the close.
+                for (auto k : victims) {
+                    respond(conns.at(k), proto::Response::failure(std::nullopt, ErrorInfo::make(ErrorCode::Unauthenticated, "device revoked")));
+                    close_conn(k, close_code::PolicyViolation, "revoked");
+                }
             });
             return {{"revoked", id}};
         }
@@ -514,6 +591,9 @@ struct MockBridge::Impl {
             if (it == jobs.end()) throw Fail(ErrorCode::NotFound, "unknown job");
             auto& j = it->second.job;
             if (m == "jobs.cancel") {
+                auto sc = method_scope(it->second.method);
+                if (sc && !c.scopes.has(*sc))
+                    throw Fail(ErrorCode::PermissionDenied, "requires scope " + std::string(proto::to_string(*sc)));
                 if (proto::is_terminal(j.state)) throw Fail(ErrorCode::Conflict, "job already finished");
                 j.state = proto::JobState::Cancelled;
                 j.phase = "cancelled";
@@ -521,11 +601,11 @@ struct MockBridge::Impl {
                 json payload = proto::to_json(j);
                 after.push_back([this, payload, id] { broadcast("job.cancelled", payload, id); });
             }
-            return proto::to_json(j);
+            return job_view(it->second, c);
         }
         if (m == "jobs.list") {
             json out = json::array();
-            for (const auto& [id, r] : jobs) out.push_back(proto::to_json(r.job));
+            for (const auto& [id, r] : jobs) out.push_back(job_view(r, c));
             return {{"jobs", out}};
         }
         (void)cid;
@@ -543,7 +623,9 @@ struct MockBridge::Impl {
     }
 
     json pair_begin(std::uint64_t cid, const proto::Request& req) {
-        std::string name = param_str(req, "client_name", 64);
+        // PROTOCOL.md 4.2: cleaned at intake, so every republished name is clean too.
+        std::string name = proto::display_safe(param_str(req, "client_name", 64));
+        if (name.empty()) throw Fail(ErrorCode::InvalidRequest, "client_name has no printable characters");
         auto kind = proto::client_kind_from_string(param_str(req, "client_kind"));
         if (!kind) throw Fail(ErrorCode::InvalidRequest, "client_kind must be tv or desktop");
         std::string nonce = param_hex(req, "client_nonce", 32);
@@ -558,7 +640,10 @@ struct MockBridge::Impl {
             }
             if (!it->empty()) requested = known;
         }
-        if (pairing && Clock::now() < pairing->expires) throw Fail(ErrorCode::Conflict, "another pairing is pending");
+        if (pairing && Clock::now() < pairing->expires) {
+            auto left = std::chrono::duration_cast<std::chrono::milliseconds>(pairing->expires - Clock::now()).count();
+            throw Fail(ErrorCode::Conflict, "another pairing is pending", {{"retry_after_ms", std::max<long long>(1, left)}});
+        }
         ScopeSet approvable = proto::default_scopes(*kind);
         if (cfg.approve_privileged_scopes) approvable = approvable.unite(proto::privileged_scopes());
         Pairing p;
@@ -570,6 +655,7 @@ struct MockBridge::Impl {
         p.kind = std::string(proto::to_string(*kind));
         p.scopes = requested.intersect(approvable);
         p.expires = Clock::now() + cfg.pairing_ttl;
+        // PROTOCOL.md 4.2: control and bidi characters are removed before display or logging.
         if (cfg.on_pairing_code) cfg.on_pairing_code(p.code, name);
         log("pairing started for client '" + name + "' (" + p.kind + ")");
         pairing = p;
@@ -578,43 +664,43 @@ struct MockBridge::Impl {
 
     // Failed auth.login and auth.pair.complete proofs share one limit per remote address (PROTOCOL.md §4).
     std::deque<Clock::time_point>& auth_failures(const Conn& c) {
-        std::string addr = c.peer.remote_address.substr(0, c.peer.remote_address.rfind(':'));
-        auto& fails = failed_logins[addr];
+        auto& fails = failed_logins[c.peer.remote_address];
         while (!fails.empty() && Clock::now() - fails.front() > std::chrono::minutes(1)) fails.pop_front();
         if (cfg.rate_limits && fails.size() >= 5)
             throw Fail(ErrorCode::RateLimited, "too many failed authentication attempts", {{"retry_after_ms", 60000}});
         return fails;
     }
 
-    json pair_complete(std::uint64_t cid, const Conn& c, const proto::Request& req) {
+    json pair_complete(std::uint64_t cid, Conn& c, const proto::Request& req) {
         auto& fails = auth_failures(c);
         std::string id = param_str(req, "pairing_id");
         std::string proof = param_hex(req, "proof", 64);
         // Unknown, expired or another connection's pairing: NOT_FOUND, not a failed authentication (PROTOCOL.md 4.2).
         if (!pairing || pairing->id != id || pairing->conn != cid) throw Fail(ErrorCode::NotFound, "no such pending pairing");
         if (Clock::now() >= pairing->expires) {
-            pairing.reset();
+            end_pairing(cid, c);
             throw Fail(ErrorCode::NotFound, "pairing expired");
         }
         if (!proto::constant_time_equal(proof, proto::pairing_proof(pairing->code, id, pairing->client_nonce))) {
-            if (++pairing->failures >= 3) pairing.reset();
+            if (++pairing->failures >= 3) end_pairing(cid, c);
             fails.push_back(Clock::now());
             throw Fail(ErrorCode::Unauthenticated, "wrong pairing code");
         }
         Device d{"dev-" + proto::random_hex(8), proto::generate_device_secret(), pairing->client_name, pairing->kind,
                  proto::now_timestamp(), pairing->scopes};
-        pairing.reset();
+        end_pairing(cid, c);
         devices[d.id] = d;
         log("device paired: " + d.id);
         return {{"device_id", d.id}, {"device_secret", d.secret}, {"granted_scopes", d.scopes.to_strings()}};
     }
 
-    json login(Conn& c, const proto::Request& req) {
-        if (c.login_done) throw Fail(ErrorCode::Conflict, "already logged in on this connection");
+    // PROTOCOL.md 3.1 step 10: rate limit, then params, then CONFLICT, then the proof.
+    json login(std::uint64_t cid, Conn& c, const proto::Request& req) {
         auto& fails = auth_failures(c);
         std::string dev_id = param_str(req, "device_id");
         std::string nonce = param_hex(req, "client_nonce", 32);
         std::string proof = param_hex(req, "proof", 64);
+        if (c.login_done) throw Fail(ErrorCode::Conflict, "already logged in on this connection");
         auto it = devices.find(dev_id);
         auto expected = it == devices.end() ? std::nullopt : proto::login_proof(it->second.secret, c.server_nonce, nonce);
         if (!expected || !proto::constant_time_equal(*expected, proof)) {
@@ -630,6 +716,7 @@ struct MockBridge::Impl {
         c.session_expiry = Clock::now() + cfg.session_ttl;
         c.session_id = "s-" + std::to_string(next_session++);
         c.started_at = proto::now_timestamp();
+        schedule(cfg.session_ttl, [this, cid, sid = c.session_id] { expire(cid, sid); });
         broadcast("device.connected",
                   {{"device_id", dev_id}, {"client_name", it->second.name}, {"client_kind", it->second.kind}});
         broadcast("session.started", {{"session_id", c.session_id}, {"device_id", dev_id}});
@@ -656,7 +743,8 @@ struct MockBridge::Impl {
         auto it = conns.find(cid);
         if (it == conns.end()) return;
         Conn& c = it->second;
-        if (c.expired) return close_conn(cid);  // PROTOCOL.md 4.3: the message after SESSION_EXPIRED closes
+        // shortcut: unbounded queue; only the set_method_delay test hook can make a login wait.
+        if (c.login_in_flight) return c.waiting.push_back(text);
         // PROTOCOL.md 3.1: the limits come first; the excess request is refused, not executed.
         if (c.in_flight >= 64 || !rate_ok(c)) {
             auto d = proto::decode_request(text);
@@ -679,15 +767,13 @@ struct MockBridge::Impl {
             if (!req.seq || !req.mac || !proto::verify_mac(c.key, text, *req.mac) || *req.seq <= c.last_seq) {
                 log("replay/mac check failed; closing connection");
                 fail(ErrorCode::ReplayDetected, "bad mac or non-increasing seq");
-                close_conn(cid);
-                return;
+                return close_conn(cid, close_code::PolicyViolation, "replay");
             }
             c.last_seq = *req.seq;
+            // The expiry timer may not have fired yet: same answer, with this request's id.
             if (Clock::now() >= c.session_expiry) {
-                c.authed = false;
-                c.expired = true;
-                broadcast("session.ended", {{"session_id", c.session_id}, {"device_id", c.device_id}});
-                return fail(ErrorCode::SessionExpired, "session expired");
+                fail(ErrorCode::SessionExpired, "session expired");
+                return close_conn(cid, close_code::PolicyViolation, "expired");
             }
         }
         const proto::MethodInfo* mi = proto::find_method(req.method);
@@ -711,6 +797,8 @@ struct MockBridge::Impl {
         auto delay = delays.find(req.method);
         if (delay != delays.end() && delay->second.count() > 0) {
             ++c.in_flight;
+            // Requests may complete out of order, except auth.login: it completes before any later one is checked.
+            c.login_in_flight = req.method == "auth.login";
             if (req.deadline_ms && std::chrono::milliseconds(*req.deadline_ms) <= delay->second) {
                 std::string id = req.id;
                 schedule(std::chrono::milliseconds(*req.deadline_ms), [this, cid, id] {
@@ -718,6 +806,7 @@ struct MockBridge::Impl {
                     if (ci == conns.end()) return;
                     --ci->second.in_flight;
                     respond(ci->second, proto::Response::failure(id, ErrorInfo::make(ErrorCode::DeadlineExceeded, "deadline exceeded")));
+                    release_waiting(cid);
                 });
                 return;
             }
@@ -727,10 +816,42 @@ struct MockBridge::Impl {
                 if (ci == conns.end()) return;
                 --ci->second.in_flight;
                 execute(cid, ci->second, copy);
+                release_waiting(cid);
             });
             return;
         }
         execute(cid, c, req);
+    }
+
+    // A delayed auth.login has answered: the requests that waited for it are checked now, in order.
+    void release_waiting(std::uint64_t cid) {
+        auto it = conns.find(cid);
+        if (it == conns.end() || !it->second.login_in_flight) return;
+        it->second.login_in_flight = false;
+        auto waiting = std::move(it->second.waiting);
+        for (const auto& text : waiting) process(cid, text);
+    }
+
+    std::uint64_t open_conn(Peer peer) {
+        std::uint64_t id = next_conn++;
+        Conn c;
+        c.peer = std::move(peer);
+        try {
+            c.server_nonce = proto::generate_nonce();
+        } catch (const std::runtime_error&) {
+            // PROTOCOL.md 4.5: the hello is still sent, with a placeholder; auth.* answer CAPABILITY_UNAVAILABLE.
+            c.server_nonce = std::string(32, '0');
+            c.no_rng = true;
+        }
+        c.idle_deadline = Clock::now() + cfg.prelogin_timeout;
+        auto& conn = conns.emplace(id, std::move(c)).first->second;
+        schedule_idle(id, conn);
+        json hello = {{"server_nonce", conn.server_nonce},
+                      {"bridge_version", system.value("bridge_version", "0.0.0-mock")},
+                      {"protocol_versions", json::array({std::string(proto::kProtocolVersion)})},
+                      {"provider", provider_id}};
+        send(conn, proto::encode(make_event("hello", hello, std::nullopt)));
+        return id;
     }
 
     void execute(std::uint64_t cid, Conn& c, const proto::Request& req) {
@@ -778,7 +899,23 @@ TransportFactory MockBridge::transport_factory() {
 
 Result<std::uint16_t> MockBridge::listen(const std::string& host, std::uint16_t port) {
     if (impl_->server) return make_error(ErrorCode::Conflict, "already listening");
-    impl_->server = std::make_unique<detail::WsServer>(*this);
+    detail::WsServer::Slots slots;
+    slots.reserve = [this] {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        if (impl_->conns.size() + impl_->reserved >= impl_->cfg.max_connections) return false;
+        ++impl_->reserved;
+        return true;
+    };
+    slots.release = [this] {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        --impl_->reserved;
+    };
+    slots.open = [this](Peer peer) -> std::optional<std::uint64_t> {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        --impl_->reserved;
+        return impl_->open_conn(std::move(peer));
+    };
+    impl_->server = std::make_unique<detail::WsServer>(*this, std::move(slots));
     auto r = impl_->server->start(host, port);
     if (!r) impl_->server.reset();
     else impl_->log("listening on " + host + ":" + std::to_string(*r) + std::string(proto::kDefaultPath));
@@ -849,17 +986,8 @@ std::size_t MockBridge::connection_count() const {
 
 std::optional<std::uint64_t> MockBridge::on_open(Peer peer) {
     std::lock_guard<std::mutex> lock(impl_->mu);
-    std::uint64_t id = impl_->next_conn++;
-    Impl::Conn c;
-    c.peer = std::move(peer);
-    c.server_nonce = proto::generate_nonce();
-    auto& conn = impl_->conns.emplace(id, std::move(c)).first->second;
-    json hello = {{"server_nonce", conn.server_nonce},
-                  {"bridge_version", impl_->system.value("bridge_version", "0.0.0-mock")},
-                  {"protocol_versions", json::array({std::string(proto::kProtocolVersion)})},
-                  {"provider", impl_->provider_id}};
-    impl_->send(conn, proto::encode(impl_->make_event("hello", hello, std::nullopt)));
-    return id;
+    if (impl_->conns.size() + impl_->reserved >= impl_->cfg.max_connections) return std::nullopt;
+    return impl_->open_conn(std::move(peer));
 }
 
 void MockBridge::on_message(std::uint64_t connection, const std::string& text) {

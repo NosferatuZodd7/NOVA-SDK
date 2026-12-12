@@ -18,8 +18,11 @@ ProviderError from_nova_error(const Error& e) {
         case ErrorCode::MethodNotFound:
         case ErrorCode::CapabilityUnsupported: p.kind = ErrorKind::NotSupported; break;
         case ErrorCode::Unauthenticated:
-        case ErrorCode::PermissionDenied:
-        case ErrorCode::SessionExpired: p.kind = ErrorKind::AuthRequired; break;
+        case ErrorCode::PermissionDenied: p.kind = ErrorKind::AuthRequired; break;
+        case ErrorCode::SessionExpired:  // the client logs in again by itself: try later, never re-pair
+            p.kind = ErrorKind::Unreachable;
+            p.retryable = true;
+            break;
         case ErrorCode::TransportError:
         case ErrorCode::Cancelled: p.kind = ErrorKind::Unreachable; break;
         case ErrorCode::ProtocolError:
@@ -166,14 +169,20 @@ struct NovaProvider::Impl {
     }
 
     // A short-lived anonymous connection: detect() and version() need no pairing.
-    std::optional<ServerHello> probe_hello() {
+    nova::Result<ServerHello> probe_hello() {
         Client probe;
         auto c = connection(false);
         c.reconnect.enabled = false;
-        if (!probe.connect(c)) return std::nullopt;
+        if (auto r = probe.connect(c); !r) return r.error();
         auto h = probe.hello();
         probe.disconnect();
-        return h;
+        if (!h) return make_error(ErrorCode::TransportError, "no hello");
+        return *h;
+    }
+    // HTTP 503: a NOVA Bridge that is full (PROTOCOL.md §1), not "no NOVA here".
+    static std::optional<ProviderError> full(const nova::Result<ServerHello>& h) {
+        if (h || h.error().details.value("http_status", 0) != 503) return std::nullopt;
+        return ProviderError{ErrorKind::Unreachable, "the NOVA Bridge has no free connection; retry later", "HTTP_503", true};
     }
 
     bool untested() const {
@@ -214,6 +223,7 @@ NovaProvider::~NovaProvider() = default;
 Result<bool> NovaProvider::detect() {
     return guarded([&]() -> Result<bool> {
         auto h = impl_->probe_hello();
+        if (auto e = Impl::full(h)) return *e;
         return h && std::any_of(h->protocol_versions.begin(), h->protocol_versions.end(),
                                 [](const std::string& v) { return protocol::parse_version_major(v) == 1; });
     });
@@ -225,8 +235,9 @@ Result<std::string> NovaProvider::version() {
             std::lock_guard<std::mutex> lock(impl_->mu);
             return impl_->changed_error();
         }
-        auto h = impl_->client.hello();
-        if (!h) h = impl_->probe_hello();
+        auto own = impl_->client.hello();
+        auto h = own ? nova::Result<ServerHello>(*own) : impl_->probe_hello();
+        if (auto e = Impl::full(h)) return *e;
         if (!h) return ProviderError{ErrorKind::Unreachable, "no NOVA Bridge answered", {}, true};
         if (h->bridge_version.empty()) return changed("hello has no bridge_version");
         return h->bridge_version;

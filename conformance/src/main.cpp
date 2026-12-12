@@ -23,7 +23,7 @@ void usage() {
         "  --code-file PATH    read the code from PATH after auth.pair.begin (polled until --code-timeout-ms);\n"
         "                      the last 6-digit number in the file is used\n"
         "  --code-stdin        read the code from stdin after auth.pair.begin\n"
-        "  --limits            also run slow/disruptive limit checks (frame size, pipelining,\n"
+        "  --limits            also run slow/disruptive limit checks (frame size, pipelining, idle timeout,\n"
         "                      rate limit, failed pairing proofs and logins; the last two block\n"
         "                      pairing and logins from this address for ~1 minute)\n"
         "  --revoke-self       revoke the test device at the end (a device may revoke itself without\n"

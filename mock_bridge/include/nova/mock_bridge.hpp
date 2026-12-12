@@ -5,6 +5,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -37,6 +38,8 @@ struct MockBridgeConfig {
     std::chrono::milliseconds session_ttl = 1h;
     std::chrono::milliseconds pairing_ttl = 120s;
     bool rate_limits = true;  // 20 req/s (burst 40) per connection, 5 failed auth attempts/min per address
+    std::size_t max_connections = 32;  // PROTOCOL.md 1: 8..64; beyond it HTTP 503 + Retry-After
+    std::chrono::milliseconds prelogin_timeout = 30s;  // PROTOCOL.md 1: close if not logged in by then
     // Diagnostic log lines (never contain secrets, proofs or macs).
     std::function<void(const std::string&)> log;
     // The provider's local output channel (PROTOCOL.md 4.2): receives the pairing code and the client name.

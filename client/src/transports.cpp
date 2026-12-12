@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // WebSocket-over-TCP and in-process transports.
+#include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cstdlib>
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -46,7 +49,7 @@ public:
                 decoder_.feed(buf.data() + consumed, buf.size() - consumed);
                 return {};
             }
-            if (st == ws::ParseStatus::Invalid) return fail("handshake failed: " + err);
+            if (st == ws::ParseStatus::Invalid) return refused(buf, "handshake failed: " + err);
             auto w = detail::wait_readable(fd_, remaining_ms(deadline));
             if (w == detail::WaitResult::Timeout) return fail("handshake timed out");
             long n = w == detail::WaitResult::Ready ? detail::recv_some(fd_, tmp, sizeof tmp) : -1;
@@ -99,6 +102,24 @@ private:
         closed_ = true;
         detail::shutdown_socket(fd_);
         return make_error(ErrorCode::TransportError, msg);
+    }
+    // An HTTP answer instead of 101: details.http_status, and for 503 (server full, PROTOCOL.md §1)
+    // details.retry_after_ms from Retry-After (seconds).
+    Result<void> refused(const std::string& head, const std::string& msg) {
+        auto r = fail(msg);
+        auto e = r.error();
+        if (head.size() >= 12 && head.compare(0, 9, "HTTP/1.1 ") == 0) {
+            int status = std::atoi(head.substr(9, 3).c_str());
+            e.details["http_status"] = status;
+            if (status == 503) {
+                std::string lower = head;
+                for (auto& ch : lower) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+                auto at = lower.find("\r\nretry-after:");
+                long secs = at == std::string::npos ? 1 : std::atol(lower.c_str() + at + 14);
+                e.details["retry_after_ms"] = std::max(1L, secs) * 1000;
+            }
+        }
+        return e;
     }
     bool write(const std::string& bytes) {
         std::lock_guard<std::mutex> lock(write_mu_);

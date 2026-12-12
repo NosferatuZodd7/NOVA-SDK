@@ -2,6 +2,9 @@
 #include "conformance.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <set>
@@ -112,11 +115,14 @@ public:
         net::close_socket(fd_);
     }
 
-    bool open(const Options& o, ms timeout, std::string& err, const std::string& path_override = {}) {
+    // `extra_headers`: complete "Name: value\r\n" lines added to the upgrade request.
+    bool open(const Options& o, ms timeout, std::string& err, const std::string& path_override = {},
+              const std::string& extra_headers = {}) {
         fd_ = net::tcp_connect(o.host, o.port, int(timeout.count()), err);
         if (fd_ < 0) return false;
         key_ = ws::make_client_key();
         std::string req = ws::make_upgrade_request(o.host, o.port, path_override.empty() ? o.path : path_override, key_);
+        req.insert(req.size() - 2, extra_headers);
         if (!net::send_all(fd_, req.data(), req.size())) { err = "send failed"; return false; }
         std::string buf;
         auto deadline = Clock::now() + timeout;
@@ -128,7 +134,12 @@ public:
                 dec_.feed(buf.data() + consumed, buf.size() - consumed);
                 return true;
             }
-            if (st == ws::ParseStatus::Invalid) return false;
+            if (st == ws::ParseStatus::Invalid) {
+                http_head_ = buf.substr(0, buf.find("\r\n\r\n"));
+                for (auto& ch : http_head_) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+                if (http_head_.compare(0, 9, "http/1.1 ") == 0) http_status_ = std::atoi(http_head_.c_str() + 9);
+                return false;
+            }
             int left = int(std::chrono::duration_cast<ms>(deadline - Clock::now()).count());
             if (left <= 0 || net::wait_readable(fd_, left) != net::WaitResult::Ready) { err = "handshake timeout"; return false; }
             long n = net::recv_some(fd_, tmp, sizeof tmp);
@@ -152,7 +163,10 @@ public:
                     case ws::Opcode::Text: out = std::move(m.payload); return Kind::Text;
                     case ws::Opcode::Ping: send_bytes(ws::encode_message(ws::Role::Client, ws::Opcode::Pong, m.payload)); continue;
                     case ws::Opcode::Pong: ++pongs_; continue;
-                    case ws::Opcode::Close: mark_closed(m.close_code); return Kind::Closed;
+                    case ws::Opcode::Close:
+                        close_reason_ = m.close_reason;
+                        mark_closed(m.close_code);
+                        return Kind::Closed;
                     default: continue;
                 }
             }
@@ -168,6 +182,11 @@ public:
     }
 
     std::uint16_t close_code() const { return close_code_; }
+    const std::string& close_reason() const { return close_reason_; }
+    int http_status() const { return http_status_; }  // a refused upgrade's status, else 0
+    bool http_header(const std::string& lower_name) const {
+        return http_head_.find("\r\n" + lower_name + ":") != std::string::npos;
+    }
     bool closed() const { return closed_; }
     int pongs() const { return pongs_; }
 
@@ -184,9 +203,12 @@ private:
 
     int fd_ = -1;
     std::string key_;
+    int http_status_ = 0;
+    std::string http_head_;  // lower-case
     ws::Decoder dec_{ws::Role::Client};
     bool closed_ = false;
     std::uint16_t close_code_ = 0;
+    std::string close_reason_;
     int pongs_ = 0;
 };
 
@@ -256,8 +278,13 @@ public:
         expect("selftest.crypto_vectors", why.empty(), "disagrees with protocol/testvectors/crypto-v1.json: " + why,
                std::to_string(cases) + " published cases");
         transport_and_hello();
+        // PROTOCOL.md 1: watched on its own thread so the 30 s wait overlaps the other checks.
+        std::thread idle;
+        std::string idle_why;
+        if (o_.limits && !fatal_) idle = std::thread([&] { idle_why = idle_timeout(); });
         version_and_errors();
         auto creds = pairing();
+        pairing_slot();
         std::unique_ptr<Session> s;
         if (creds) {
             s = login_checks(*creds);
@@ -269,19 +296,27 @@ public:
         } else {
             for (const char* id : {"login.wrong_proof", "login.foreign_nonce", "login.ok", "system.info_full",
                                    "mac.valid_request", "seq.gap_accepted", "mac.nested_in_params", "mac.missing",
-                                   "mac.tampered", "mac.not_last",
+                                   "mac.tampered", "mac.not_last", "login.pipelined_signed", "login.check_order",
                                    "seq.replay", "seq.non_increasing", "capabilities.manifest", "scope.denied",
                                    "jobs.lifecycle", "events.subscribe", "events.subscribe_result",
                                    "events.subscription_limit"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
         provider_checks(creds);
+        if (o_.limits) limits_connections((s && !s->conn.closed() ? 1 : 0) + (idle_open_ ? 1 : 0));
         if (o_.limits) limits_traffic();
+        if (creds) session_expiry(*creds);
+        else add("session.expiry", Status::Skip, "no device credentials");
         // These add failed logins (re-login after revoke) or must not add any (unknown pairing ids); a Bridge
         // that counts them wrongly blocks logins, so they run after every check that needs a new login.
         if (creds) revoke_self(s.get(), *creds);
         unknown_pairing_ids();
         if (o_.limits) limits_auth(creds);
+        if (idle.joinable()) {
+            idle.join();
+            expect("limits.idle_timeout", idle_why.empty(), idle_why,
+                   "a connection that never logged in was closed after about 30 s with 1008 \"idle\", no error first");
+        }
         global_checks();
         return results_;
     }
@@ -464,6 +499,13 @@ private:
         expect("hello.nonce_fresh", s2 && !s2->server_nonce.empty() && s2->server_nonce != p.value("server_nonce", ""),
                "two connections received the same server_nonce (or no second hello)");
 
+        // PROTOCOL.md 1: v1 has no browser clients; a handshake with an Origin header is refused with 403.
+        Conn web;
+        bool upgraded = web.open(o_, o_.timeout, err, {}, "Origin: http://192.0.2.1\r\n");
+        expect("transport.origin_refused", !upgraded && web.http_status() == 403,
+               upgraded ? "upgrade with an Origin header was accepted"
+                        : "expected HTTP 403, got " + (web.http_status() ? std::to_string(web.http_status()) : err));
+
         s->conn.send_bytes(ws::encode_frame(ws::Opcode::Ping, "nova", true, ws::MaskKey{1, 2, 3, 4}));
         s->conn.recv(text, ms(1000));  // pongs are consumed inside recv
         expect("transport.ping_pong", s->conn.pongs() > 0, "no pong for a ping (RFC 6455 5.5.2)");
@@ -553,7 +595,12 @@ private:
             auto r2 = call(*other, "auth.pair.begin",
                            {{"client_name", "nova-conformance-2"}, {"client_kind", "tv"},
                             {"requested_scopes", json::array()}, {"client_nonce", proto::generate_nonce()}});
-            expect_error("pairing.single_pending", r2, proto::ErrorCode::Conflict);
+            // PROTOCOL.md 4.2: CONFLICT with details.retry_after_ms (the pending pairing's remaining lifetime).
+            const json d = r2.is_error(proto::ErrorCode::Conflict) ? r2.resp.error.details : json::object();
+            expect("pairing.single_pending",
+                   d.contains("retry_after_ms") && d["retry_after_ms"].is_number_integer() && d["retry_after_ms"].get<long long>() > 0,
+                   r2.is_error(proto::ErrorCode::Conflict) ? "CONFLICT without a positive integer details.retry_after_ms"
+                                                           : "expected CONFLICT, got " + r2.describe());
             // A live pairing_id is unknown on any other connection (PROTOCOL.md 4.2). A wrong proof keeps this
             // harmless if the Bridge accepts it anyway (one failed attempt; three cancel the pairing).
             r2 = call(*other, "auth.pair.complete", {{"pairing_id", pairing_id}, {"proof", std::string(64, '0')}});
@@ -623,6 +670,7 @@ private:
             why = "capabilities is not an array of Capability (PROTOCOL.md 4.3)";
         expect("login.ok", why.empty(), why);
         if (res.contains("capabilities")) login_manifest_ = res["capabilities"];
+        if (why.empty()) session_ttl_ms_ = res["session_expires_in_ms"].get<long long>();
 
         r = call(*s, "system.getInfo");
         why.clear();
@@ -634,7 +682,61 @@ private:
                  !std::set<std::string>{"ps4", "ps5", "host"}.count(r.resp.result["platform"].get<std::string>()))
             why = "platform must be ps4|ps5|host";
         expect("system.info_full", why.empty(), why);
+
+        // PROTOCOL.md 3.1 step 10: params are checked before CONFLICT ("already logged in").
+        r = call(*s, "auth.login", json::object());
+        expect_error("login.check_order", r, proto::ErrorCode::InvalidRequest, " (auth.login without params on a logged-in connection)");
+
+        // PROTOCOL.md 4.3: a connection's requests are handled in order, so a request that arrives right after a
+        // successful auth.login is checked as signed with that login's key. (Clients wait for the login response.)
+        if (auto p = open()) {
+            std::string pn = proto::generate_nonce();
+            proto::Request l, q;
+            l.id = "pl-login";
+            l.method = "auth.login";
+            l.params = {{"device_id", c.device_id}, {"client_nonce", pn},
+                        {"proof", *proto::login_proof(c.device_secret, p->server_nonce, pn)}};
+            q.id = "pl-next";
+            q.method = "system.getStatus";
+            p->conn.send_text(proto::encode(l));
+            p->conn.send_text(proto::sign_request(q, 1, *proto::derive_session_key(c.device_secret, p->server_nonce, pn)));
+            auto lr = wait_for(*p, std::string("pl-login"));
+            auto qr = wait_for(*p, std::string("pl-next"));
+            expect("login.pipelined_signed", lr.ok() && qr.ok(),
+                   "auth.login -> " + lr.describe() + "; signed request sent behind it -> " + qr.describe());
+        }
         return s;
+    }
+
+    // PROTOCOL.md 4.2: closing the connection that began a pairing cancels it. PROTOCOL.md 2: lengths count
+    // Unicode code points. Runs after the main pairing, so the codes it causes are never needed.
+    void pairing_slot() {
+        if (fatal_) return;
+        auto begin_on = [&](Session& s, const std::string& name) {
+            // Right after a close the Bridge may not have noticed it yet: retry a CONFLICT for a moment.
+            auto deadline = Clock::now() + ms(3000);
+            for (;;) {
+                auto r = call(s, "auth.pair.begin", {{"client_name", name}, {"client_kind", "tv"},
+                                                     {"requested_scopes", json::array()}, {"client_nonce", proto::generate_nonce()}});
+                if (!r.is_error(proto::ErrorCode::Conflict) || Clock::now() >= deadline) return r;
+                std::this_thread::sleep_for(ms(100));
+            }
+        };
+        std::string a64;
+        for (int i = 0; i < 64; ++i) a64 += "\xc3\xa3";  // U+00E3: 64 code points, 128 UTF-8 bytes
+        auto a = open();
+        if (!a) return;
+        auto over = begin_on(*a, a64 + "\xc3\xa3");
+        auto at = begin_on(*a, a64);
+        expect("pairing.client_name_code_points", over.is_error(proto::ErrorCode::InvalidRequest) && at.ok(),
+               "client_name of 65 code points -> " + over.describe() + "; of 64 code points (128 bytes) -> " + at.describe());
+        if (!at.ok() && !begin_on(*a, "nova-conformance").ok())
+            return add("pairing.close_cancels", Status::Skip, "could not start a pairing to cancel");
+        a.reset();
+        auto b = open();
+        if (!b) return;
+        auto r = begin_on(*b, "nova-conformance");
+        expect("pairing.close_cancels", r.ok(), "the closed connection's pairing still blocks auth.pair.begin: " + r.describe());
     }
 
     static proto::ScopeSet ScopeSetOr(const std::vector<std::string>& names) {
@@ -669,14 +771,13 @@ private:
             std::string bad = make_bad(*s);
             auto r = send_wait(*s, bad, json::parse(bad)["id"].get<std::string>());
             bool replay = r.is_error(proto::ErrorCode::ReplayDetected);
-            bool closed = false;
-            if (replay) {
-                auto after = wait_for(*s, std::string("never"), ms(2000));
-                closed = after.kind == Reply::Closed;
-            }
-            expect(id, replay && closed,
-                   replay ? "REPLAY_DETECTED but the connection stayed open (PROTOCOL.md 4.3: it closes)"
-                          : "expected REPLAY_DETECTED, got " + r.describe());
+            Reply after;
+            if (replay) after = wait_for(*s, std::string("never"), ms(2000));
+            const bool closed = after.kind == Reply::Closed;
+            expect(id, replay && closed && after.close_code == ws::close_code::PolicyViolation,
+                   !replay  ? "expected REPLAY_DETECTED, got " + r.describe()
+                   : closed ? "closed with " + std::to_string(after.close_code) + ", expected 1008 (PROTOCOL.md 1)"
+                            : "REPLAY_DETECTED but the connection stayed open (PROTOCOL.md 4.3: it closes)");
         };
         expect_replay("mac.missing", [&](Session& s) {
             proto::Request req;
@@ -1009,6 +1110,86 @@ private:
         }
     }
 
+    // PROTOCOL.md 1: a connection that never logs in is closed after 30 s with 1008 "idle", with no error before
+    // the close. Runs on its own thread: it touches only its own Conn. Returns why it failed, or "".
+    std::string idle_timeout() {
+        Conn c;
+        std::string err, text;
+        const auto start = Clock::now();
+        if (!c.open(o_, o_.timeout, err)) return "could not connect: " + err;
+        idle_open_ = true;  // limits_connections counts it
+        if (c.recv(text, o_.timeout) != Conn::Kind::Text) return idle_open_ = false, "no hello";
+        auto k = c.recv(text, ms(45000));
+        idle_open_ = false;
+        const double secs = std::chrono::duration<double>(Clock::now() - start).count();
+        if (k == Conn::Kind::Text) return "got a message before the close: " + text.substr(0, 120);
+        if (k == Conn::Kind::Timeout) return "still open after 45 s";
+        if (c.close_code() != ws::close_code::PolicyViolation || c.close_reason() != "idle")
+            return "closed with " + std::to_string(c.close_code()) + " \"" + c.close_reason() + "\", expected 1008 \"idle\"";
+        if (secs < 29 || secs > 36) return "closed after " + std::to_string(secs) + " s, expected about 30 s";
+        return "";
+    }
+
+    // PROTOCOL.md 1: at least 8 connections; beyond its limit a Bridge answers HTTP 503 with Retry-After.
+    void limits_connections(int already_open) {
+        if (fatal_) return;
+        std::vector<std::unique_ptr<Conn>> held;
+        int status = 0;
+        bool retry_after = false;
+        std::string err;
+        while (held.size() < 64) {
+            auto c = std::make_unique<Conn>();
+            if (!c->open(o_, o_.timeout, err)) {
+                status = c->http_status();
+                retry_after = c->http_header("retry-after");
+                break;
+            }
+            held.push_back(std::move(c));
+        }
+        const int accepted = int(held.size()) + already_open;
+        const bool refused = held.size() < 64;
+        held.clear();
+        // Let the Bridge notice the closes before the next checks connect.
+        for (auto deadline = Clock::now() + ms(3000); Clock::now() < deadline && !open();) std::this_thread::sleep_for(ms(100));
+        if (!refused)
+            return add("limits.connections", Status::Skip, "64 connections accepted; the limit was not reached");
+        expect("limits.connections", accepted >= 8 && status == 503 && retry_after,
+               std::to_string(accepted) + " connections accepted, then " +
+                   (status ? "HTTP " + std::to_string(status) + (retry_after ? "" : " without Retry-After") : err) +
+                   " (expected at least 8, then HTTP 503 with Retry-After)",
+               std::to_string(accepted) + " connections, then HTTP 503 with Retry-After");
+    }
+
+    // PROTOCOL.md 4.3: at expiry the server sends an id-null SESSION_EXPIRED, publishes session.ended and closes
+    // with 1008. Waits for the lifetime, so it runs only when that is short (mock: --session-ttl-ms).
+    void session_expiry(const Credentials& c) {
+        const std::string id = "session.expiry";
+        if (fatal_) return;
+        if (session_ttl_ms_ <= 0 || session_ttl_ms_ > 15000)
+            return add(id, Status::Skip, "session lifetime " + std::to_string(session_ttl_ms_) +
+                                             " ms; checked when it is at most 15 s (mock: --session-ttl-ms)");
+        std::string why;
+        auto s = logged_in(c, &why);
+        auto watcher = s ? logged_in(c, &why) : nullptr;  // logs in later, so it outlives `s`
+        if (!s || !watcher) return add(id, Status::Fail, why);
+        auto sub = call(*watcher, "events.subscribe", {{"events", {"session.ended"}}});
+        if (!sub.ok()) return add(id, Status::Fail, "events.subscribe: " + sub.describe());
+        auto notice = wait_for(*s, std::nullopt, ms(session_ttl_ms_ + 5000));  // nothing sent: the server speaks first
+        auto after = notice.is_error(proto::ErrorCode::SessionExpired) ? wait_for(*s, std::string("never"), ms(2000)) : Reply{};
+        auto seen = [&] {
+            for (const auto& e : watcher->events)
+                if (e.event == "session.ended") return true;
+            return false;
+        };
+        for (auto deadline = Clock::now() + ms(2000); !seen() && Clock::now() < deadline;)
+            wait_for(*watcher, std::string("never"), ms(100));
+        if (!notice.is_error(proto::ErrorCode::SessionExpired)) why = "expected an id-null SESSION_EXPIRED, got " + notice.describe();
+        else if (after.kind != Reply::Closed) why = "the connection stayed open after SESSION_EXPIRED";
+        else if (after.close_code != ws::close_code::PolicyViolation) why = "closed with " + std::to_string(after.close_code) + ", expected 1008";
+        else if (!seen()) why = "no session.ended event for another subscribed session";
+        expect(id, why.empty(), why, "after " + std::to_string(session_ttl_ms_) + " ms: SESSION_EXPIRED, session.ended, close 1008");
+    }
+
     void limits_auth(const std::optional<Credentials>& creds) {
         if (fatal_) return;
         // Failed auth attempts: 5 per minute per address (auth.login and auth.pair.complete), then RATE_LIMITED
@@ -1066,14 +1247,22 @@ private:
         const std::string id = "auth.revoke_self";
         if (!o_.revoke_self)
             return add(id, Status::Skip, "device " + c.device_id + " is left paired; use --revoke-self or revoke it on the console");
-        if (!s || s->conn.closed()) return add(id, Status::Skip, "no logged-in session left to revoke " + c.device_id);
+        std::unique_ptr<Session> fresh;
+        std::string why;
+        if (!s || s->conn.closed() || !call(*s, "system.getStatus").ok()) {  // e.g. its session expired
+            fresh = logged_in(c, &why);
+            if (!fresh) return add(id, Status::Fail, "cannot log in to revoke " + c.device_id + ": " + why);
+            s = fresh.get();
+        }
         auto cap = find_cap("auth.devices");
         if (!cap || !cap->supported || !cap->available)
-            return add(id, Status::Skip, "capability auth.devices not supported+available; revoke " + c.device_id + " on the console");
+            return add(id, Status::Fail, "PROTOCOL.md 4.2: auth.devices is supported and available on every v1 Bridge; revoke " +
+                                             c.device_id + " on the console");
+        auto other = logged_in(c, &why);  // a second connection of the same device
         // PROTOCOL.md 4.2: another device needs ADMIN_OPERATIONS, the session's own device does not.
         if (!c.granted.has(proto::Scope::AdminOperations)) {
-            auto other = call(*s, "auth.devices.revoke", {{"device_id", "conformance-nonexistent"}});
-            expect_error("auth.revoke_other_denied", other, proto::ErrorCode::PermissionDenied);
+            auto denied = call(*s, "auth.devices.revoke", {{"device_id", "conformance-nonexistent"}});
+            expect_error("auth.revoke_other_denied", denied, proto::ErrorCode::PermissionDenied);
         }
         auto r = call(*s, "auth.devices.revoke", {{"device_id", c.device_id}});
         if (r.is_error(proto::ErrorCode::PermissionDenied))
@@ -1088,6 +1277,18 @@ private:
             return add(id, Status::Fail, "expected {\"revoked\":\"" + c.device_id + "\"}, got " + res.dump());
         if (wait_for(*s, std::string("never"), ms(2000)).kind != Reply::Closed)
             return add(id, Status::Fail, "this device's connection stayed open (PROTOCOL.md 4.2: revocation closes them)");
+        // PROTOCOL.md 4.2: each of the device's connections gets an id-null UNAUTHENTICATED, then a 1008 close.
+        if (!other) {
+            add("auth.revoke_notice", Status::Fail, "second login failed: " + why);
+        } else {
+            auto n = wait_for(*other, std::nullopt, ms(2000));
+            auto closed = n.kind == Reply::Response ? wait_for(*other, std::string("never"), ms(2000)) : n;
+            expect("auth.revoke_notice",
+                   n.is_error(proto::ErrorCode::Unauthenticated) && closed.kind == Reply::Closed &&
+                       closed.close_code == ws::close_code::PolicyViolation,
+                   "another connection of the device got " + n.describe() + ", then " + closed.describe() +
+                       " (expected an id-null UNAUTHENTICATED, then close 1008)");
+        }
         Reply l;
         auto t = open();
         if (t && do_login(*t, c, &l)) return add(id, Status::Fail, "the device can still log in after revocation");
@@ -1231,7 +1432,9 @@ private:
     const Options& o_;
     std::vector<CheckResult> results_;
     bool fatal_ = false;
+    std::atomic<bool> idle_open_{false};  // the limits.idle_timeout connection is open
     json login_manifest_;
+    long long session_ttl_ms_ = 0;
     std::vector<proto::Capability> caps_;
     std::vector<std::string> violations_, seq_violations_;
     std::set<std::string> retry_violations_;

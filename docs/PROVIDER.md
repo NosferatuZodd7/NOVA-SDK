@@ -24,7 +24,7 @@ protocol gets new methods only through its own roadmap (PROTOCOL.md §9).
 |---|---|---|
 | `id` | string | Stable lowercase id, e.g. `nova`. |
 | `displayName` | string | For the UI, e.g. `NOVA`. |
-| `detect()` | bool | `true`: this provider answers at the configured console. Needs no pairing or login. `false` when nothing answers or the answer is not this provider. |
+| `detect()` | bool | `true`: this provider answers at the configured console. Needs no pairing or login. `false` when nothing answers or the answer is not this provider. A provider that answers but is busy (NOVA: HTTP 503) is the error `unreachable`, retryable, not `false`. |
 | `version()` | string | The provider's version as it reports it. Needs no pairing. |
 | `capabilities()` | map capability → support | Always all ten capabilities (§2). |
 | operations | §2 | Grouped by capability. |
@@ -74,8 +74,8 @@ exception crosses the interface**, in any language. A `ProviderError` has:
 |---|---|---|
 | `notSupported` | The capability is `unsupported`, or the requested variant is (e.g. an event kind). | Hide the feature. |
 | `versionUntested` | The capability is `untested` and the app did not opt in. | Offer "try anyway". |
-| `unreachable` | Nothing answers, the connection dropped, or a reconnect is in progress. | Retry later. |
-| `authRequired` | Not paired, the pairing was revoked, the session ended, or this pairing lacks the permission. | Pair (again), or pair with more permissions. |
+| `unreachable` | Nothing answers, the console is busy, the connection dropped, the session ended, or a reconnect (and re-login) is in progress. | Retry later. |
+| `authRequired` | Not paired, the stored pairing was refused, or this pairing lacks the permission. | Offer pairing (or pairing with more permissions) as a user action. Never forget the stored pairing on this error alone (PROTOCOL.md §4.4 L2). |
 | `providerChanged` | The console's answer is not what this provider object expects: a different provider or protocol major than at the first login, or a malformed or implausible answer. | Drop the provider object and run detection again. |
 | `failed` | Everything else; `message` says what. | Show the message. |
 
@@ -165,19 +165,23 @@ requests:
 
 `detect()` and `version()` use an anonymous connection and need no
 credentials. `detect()` is `true` when the hello lists a `1.x` protocol
-version, `false` when nothing answers or the hello does not.
+version, `false` when nothing answers or the hello does not. An HTTP 503 on
+the upgrade (the Bridge is full, PROTOCOL.md §1) is `unreachable`, code
+`HTTP_503`, retryable, for both.
 
 ### 6.4 Wire error → error kind
 
 | NOVA error code | Kind |
 |---|---|
 | `METHOD_NOT_FOUND`, `CAPABILITY_UNSUPPORTED` | `notSupported` |
-| `UNAUTHENTICATED`, `PERMISSION_DENIED`, `SESSION_EXPIRED` | `authRequired` |
+| `UNAUTHENTICATED`, `PERMISSION_DENIED` | `authRequired` |
+| `SESSION_EXPIRED` | `unreachable`, retryable: the client logs in again by itself (PROTOCOL.md §4.3) |
 | transport failure, cancelled | `unreachable` |
 | malformed answer (client `PROTOCOL_ERROR`), `UNSUPPORTED_VERSION`, `REPLAY_DETECTED` | `providerChanged` |
 | every other code, including `CAPABILITY_UNAVAILABLE`, `RATE_LIMITED`, `DEADLINE_EXCEEDED` | `failed` |
 
-`code` carries the wire name; `retryable` is the response's flag. A response
+`code` carries the wire name; `retryable` is the response's flag (except
+`SESSION_EXPIRED`, above). A response
 NovaProvider cannot parse (missing or mistyped fields) is `providerChanged`.
 
 ### 6.5 Identity (`providerChanged`)

@@ -7,6 +7,7 @@ namespace nova::detail {
 int tcp_connect(const std::string&, std::uint16_t, int, std::string& err) { err = "TCP transport not implemented on Windows"; return -1; }
 int tcp_listen(const std::string&, std::uint16_t, std::uint16_t&, std::string& err) { err = "not implemented on Windows"; return -1; }
 int tcp_accept(int, std::string&) { return -1; }
+std::string address_key(const std::string& host) { return host; }
 bool send_all(int, const char*, std::size_t) { return false; }
 long recv_some(int, char*, std::size_t) { return -1; }
 WaitResult wait_readable(int, int) { return WaitResult::Error; }
@@ -127,6 +128,15 @@ int tcp_listen(const std::string& host, std::uint16_t port, std::uint16_t& bound
     return fd;
 }
 
+std::string address_key(const std::string& host) {
+    in6_addr a{};
+    if (::inet_pton(AF_INET6, host.c_str(), &a) != 1) return host;  // IPv4 (or a scoped name): as it is
+    char out[INET6_ADDRSTRLEN] = {};
+    if (IN6_IS_ADDR_V4MAPPED(&a)) return ::inet_ntop(AF_INET, a.s6_addr + 12, out, sizeof out) ? out : host;
+    std::memset(a.s6_addr + 8, 0, 8);  // PROTOCOL.md 4.3: an IPv6 peer is identified by its /64
+    return ::inet_ntop(AF_INET6, &a, out, sizeof out) ? std::string(out) + "/64" : host;
+}
+
 int tcp_accept(int listen_fd, std::string& remote) {
     sockaddr_storage ss{};
     socklen_t len = sizeof ss;
@@ -134,10 +144,9 @@ int tcp_accept(int listen_fd, std::string& remote) {
     if (fd < 0) return -1;
     ::fcntl(fd, F_SETFD, FD_CLOEXEC);
     configure(fd);
-    char host[NI_MAXHOST] = {}, serv[NI_MAXSERV] = {};
-    if (::getnameinfo(reinterpret_cast<sockaddr*>(&ss), len, host, sizeof host, serv, sizeof serv,
-                      NI_NUMERICHOST | NI_NUMERICSERV) == 0)
-        remote = std::string(host) + ":" + serv;
+    char host[NI_MAXHOST] = {};
+    if (::getnameinfo(reinterpret_cast<sockaddr*>(&ss), len, host, sizeof host, nullptr, 0, NI_NUMERICHOST) == 0)
+        remote = address_key(host);
     return fd;
 }
 

@@ -21,11 +21,11 @@ struct WsServer::ConnIo {
         std::lock_guard<std::mutex> lock(wmu);
         return !closed && fd >= 0 && net::send_all(fd, bytes.data(), bytes.size());
     }
-    void close_with(std::uint16_t code) {
+    void close_with(std::uint16_t code, const std::string& reason = {}) {
         std::lock_guard<std::mutex> lock(wmu);
         if (closed || fd < 0) return;
         closed = true;
-        auto frame = ws::encode_close(ws::Role::Server, code);
+        auto frame = ws::encode_close(ws::Role::Server, code, reason);
         net::send_all(fd, frame.data(), frame.size());
         net::shutdown_socket(fd);
     }
@@ -78,15 +78,14 @@ void WsServer::accept_loop() {
             }
         }
         workers_.push_back({std::thread([this, io, remote] {
-                                (void)remote;
-                                serve(io);
+                                serve(io, remote);
                                 io->done = true;
                             }),
                             io});
     }
 }
 
-void WsServer::serve(std::shared_ptr<ConnIo> io) {
+void WsServer::serve(std::shared_ptr<ConnIo> io, const std::string& remote) {
     char buf[16384];
     std::string head;
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -105,7 +104,18 @@ void WsServer::serve(std::shared_ptr<ConnIo> io) {
                 io->write(ws::make_http_error(404, "Not Found"));
                 break;
             }
+            // PROTOCOL.md 1: v1 has no browser clients; a handshake with an Origin header is refused.
+            if (req.headers.count("origin")) {
+                io->write(ws::make_http_error(403, "Forbidden"));
+                break;
+            }
+            if (!slots_.reserve()) {
+                auto resp = ws::make_http_error(503, "Service Unavailable");
+                io->write(resp.insert(resp.find("\r\n") + 2, "Retry-After: 1\r\n"));
+                break;
+            }
             upgraded = io->write(ws::make_upgrade_response(req.key));
+            if (!upgraded) slots_.release();
             break;
         }
         if (net::wait_readable(io->fd, 100) != net::WaitResult::Ready) continue;
@@ -125,7 +135,11 @@ void WsServer::serve(std::shared_ptr<ConnIo> io) {
         peer.close = [weak] {
             if (auto p = weak.lock()) p->close_with(ws::close_code::Normal);
         };
-        auto id = handler_.on_open(peer);
+        peer.close_with = [weak](std::uint16_t code, const std::string& reason) {
+            if (auto p = weak.lock()) p->close_with(code, reason);
+        };
+        peer.remote_address = remote;
+        auto id = slots_.open(peer);
         bool running = id.has_value();
         while (running && !stopping_) {
             ws::Message m;

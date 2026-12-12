@@ -268,4 +268,26 @@ TEST_CASE(timestamps) {
     CHECK_EQ(format_timestamp(951782400000LL), "2000-02-29T00:00:00.000Z");
     CHECK_EQ(now_timestamp().size(), 24u);
 }
+TEST_CASE(code_point_lengths_and_display_safe_text) {
+    CHECK_EQ(utf8_length("abc"), 3u);
+    CHECK_EQ(utf8_length("Televis\xc3\xa3o"), 9u);  // 10 bytes, 9 code points
+    CHECK_EQ(utf8_length("\xf0\x9f\x93\xba"), 1u);   // one emoji, 4 bytes
+    std::string key;
+    for (int i = 0; i < 128; ++i) key += "\xc3\xa3";  // 128 code points, 256 bytes: within the limit
+    json r = {{"protocol", "nova.bridge"}, {"version", "1.0"}, {"id", "k"}, {"method", "jobs.list"}, {"idempotency_key", key}};
+    CHECK(request_from_json(r).value.has_value());
+    r["idempotency_key"] = key + "a";
+    CHECK(!request_from_json(r).value.has_value());
+    // Controls, DEL, C1 and bidi formatting characters go; printable text, accents and emoji stay.
+    CHECK_EQ(display_safe("TV\x1b[2K\rforged\x7f\xc2\x9b"), "TV[2Kforged");
+    CHECK_EQ(display_safe("a\xe2\x80\xae" "b\xe2\x81\xa6" "c\xe2\x80\x8f" "d"), "abcd");  // U+202E, U+2066, U+200F
+    CHECK_EQ(display_safe("Sala \xc3\xa3 \xf0\x9f\x93\xba"), "Sala \xc3\xa3 \xf0\x9f\x93\xba");
+}
+
+TEST_CASE(only_type_event_is_an_event) {
+    auto m = decode_server_message(R"({"protocol":"nova.bridge","version":"1.0","type":"response","id":"x","status":"success","result":{}})");
+    REQUIRE(m.value.has_value());
+    CHECK(std::holds_alternative<Response>(*m.value));
+}
+
 NOVA_TEST_MAIN()

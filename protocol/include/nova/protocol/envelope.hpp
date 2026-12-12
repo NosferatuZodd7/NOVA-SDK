@@ -93,4 +93,10 @@ bool is_valid_event_name(std::string_view e);
 // Returns the major version for "major.minor", nullopt if malformed.
 std::optional<int> parse_version_major(std::string_view v);
 
+// String lengths in the protocol count Unicode code points (PROTOCOL.md §2). Input is valid UTF-8.
+std::size_t utf8_length(std::string_view s);
+// client_name and other peer-chosen text, made safe to display or log (PROTOCOL.md §4.2): C0/C1
+// controls, DEL and bidirectional formatting characters removed. Input is valid UTF-8.
+std::string display_safe(std::string_view s);
+
 }  // namespace nova::protocol

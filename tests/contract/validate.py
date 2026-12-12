@@ -50,7 +50,7 @@ def main() -> int:
 
     # Negative samples: each must be rejected, proving the schemas are not vacuous.
     bad = [
-        ("request", {"protocol": "nova.bridge", "version": "1.0", "id": "x", "method": "a.b", "mac": "0" * 64}),
+        ("request", {"protocol": "nova.bridge", "version": "1.0", "id": "x", "method": "a.b", "seq": 0}),
         ("request", {"protocol": "nova.bridge", "version": "2.0", "id": "x", "method": "a.b"}),
         ("response", {"protocol": "nova.bridge", "version": "1.0", "id": "x", "status": "success"}),
         ("response", {"protocol": "nova.bridge", "version": "1.0", "id": "x", "status": "error",

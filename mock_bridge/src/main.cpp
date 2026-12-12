@@ -31,6 +31,8 @@ void usage() {
         "  --provision-device KIND  pre-create a tv|desktop device and print its credentials as JSON\n"
         "  --job-step-ms N        job progress interval (default 500)\n"
         "  --no-rate-limits       disable request/login rate limits\n"
+        "  --session-ttl-ms N     session lifetime (default 3600000; short values test expiry)\n"
+        "  --max-connections N    concurrent connections before HTTP 503 (default 32, 8..64)\n"
         "  --with-unavailable-sample  report telemetry.metrics as unsupported and games.library as\n"
         "                         unavailable (to test CAPABILITY_UNSUPPORTED/UNAVAILABLE handling)\n"
         "  --quiet                no log lines\n"
@@ -64,6 +66,8 @@ int main(int argc, char** argv) {
             else if (a == "--provision-device") provision = next();
             else if (a == "--job-step-ms") cfg.job_step_interval = std::chrono::milliseconds(std::stol(next()));
             else if (a == "--no-rate-limits") cfg.rate_limits = false;
+            else if (a == "--session-ttl-ms") cfg.session_ttl = std::chrono::milliseconds(std::stol(next()));
+            else if (a == "--max-connections") cfg.max_connections = std::stoul(next());
             else if (a == "--with-unavailable-sample") cfg.unavailable_sample = true;
             else if (a == "--quiet") quiet = true;
             else if (a == "-h" || a == "--help") { usage(); return 0; }
@@ -74,6 +78,7 @@ int main(int argc, char** argv) {
         }
     }
     if (port < 0 || port > 65535) { std::fprintf(stderr, "invalid port\n"); return 2; }
+    if (cfg.session_ttl.count() < 1 || cfg.max_connections < 8 || cfg.max_connections > 64) { std::fprintf(stderr, "invalid limit\n"); return 2; }
     if (!quiet) cfg.log = [](const std::string& line) { std::fprintf(stderr, "[mock-bridge] %s\n", line.c_str()); };
     // The mock's local output channel (PROTOCOL.md 4.2) is stdout.
     cfg.on_pairing_code = [](const std::string& code, const std::string& client) {

@@ -45,6 +45,9 @@ public:
     struct Peer {
         std::function<void(const std::string&)> deliver;  // server -> client message
         std::function<void()> close;                      // server closes the connection
+        // Optional: close with a WebSocket close code and reason (PROTOCOL.md 1); `close` when empty.
+        std::function<void(std::uint16_t code, const std::string& reason)> close_with;
+        // The peer's address as PROTOCOL.md 4.3 defines it (IP address; IPv6: its /64 prefix).
         std::string remote_address = "inprocess";
     };
     virtual ~InProcessServer() = default;

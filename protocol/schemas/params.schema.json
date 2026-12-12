@@ -632,6 +632,7 @@
       "type": "object",
       "properties": {
         "client_name": {
+          "description": "1..64 Unicode code points (section 2). Untrusted: a server rejects a name with control or bidi characters or cleans it before storing it; clients still clean names before they display or log them (section 4.2).",
           "type": "string",
           "minLength": 1,
           "maxLength": 64

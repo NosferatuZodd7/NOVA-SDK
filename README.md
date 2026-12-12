@@ -103,9 +103,11 @@ wire protocol.
 [docs/PROTOCOL.md](docs/PROTOCOL.md): hello and version negotiation, error
 codes for malformed/oversized/unknown/unauthenticated requests, pairing and
 login proofs, MAC and `seq` enforcement (replay → `REPLAY_DETECTED`), scope
-denial, the capability manifest, events and jobs. `--limits` adds the frame
-size, pipelining, rate-limit and failed-authentication checks (the last ones
-block pairing and logins from your address for a minute, so they run last).
+denial, the capability manifest, events and jobs. `--limits` adds the
+connection-limit, frame size, pipelining, rate-limit and failed-authentication
+checks (the last ones block pairing and logins from your address for a minute,
+so they run last). The session-expiry check runs when the Bridge's session
+lifetime is at most 15 s (`nova-mock-bridge --session-ttl-ms`).
 
 ```sh
 # After auth.pair.begin the provider prints a pairing code locally; give it one of three ways:
@@ -132,9 +134,13 @@ the capability-rejection checks run instead of being skipped).
   of the pairing exchange can learn the device secret. Pair only on a trusted
   network. TLS or an authenticated key exchange for pairing is planned for a
   later protocol version.
-- Responses and events from the Bridge are not MACed in v1.
+- Responses and events from the Bridge are not MACed in v1, so never delete
+  stored credentials because of an error alone (PROTOCOL.md §4.4 L2).
+- On the NOVA Runtime v1 the pairing code is printed on the payload loader's
+  connection, which crosses the LAN in cleartext: close it when you are not
+  pairing (PROTOCOL.md §4.4 L3).
 - The device secret is returned by `pair_complete`; store it in the platform's
-  secure storage. The SDK never logs secrets, proofs or MACs.
+  secure storage (PROTOCOL.md §4.5). The SDK never logs secrets, proofs or MACs.
 - The TCP transport is POSIX only; Windows (winsock) is a TODO. The in-process
   transport works everywhere.
 - The mock Bridge is a development tool; it prints pairing codes to stdout on

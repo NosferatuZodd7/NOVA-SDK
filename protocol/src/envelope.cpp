@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "nova/protocol/envelope.hpp"
 
+#include <algorithm>
+
 namespace nova::protocol {
 
 using nlohmann::json;
@@ -51,6 +53,28 @@ std::optional<std::pair<ErrorCode, std::string>> check_header(const json& j) {
 }
 
 }  // namespace
+
+std::size_t utf8_length(std::string_view s) {
+    std::size_t n = 0;
+    for (unsigned char c : s) n += (c & 0xC0) != 0x80;  // count every byte that starts a code point
+    return n;
+}
+
+std::string display_safe(std::string_view s) {
+    std::string out;
+    for (std::size_t i = 0; i < s.size();) {
+        auto c = static_cast<unsigned char>(s[i]);
+        std::size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        len = std::min(len, s.size() - i);
+        std::uint32_t cp = len == 1 ? c : len == 2 ? c & 0x1Fu : len == 3 ? c & 0x0Fu : c & 0x07u;
+        for (std::size_t k = 1; k < len; ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i + k]) & 0x3Fu);
+        bool drop = cp < 0x20 || (cp >= 0x7F && cp <= 0x9F) || cp == 0x061C || cp == 0x200E || cp == 0x200F ||
+                    (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069);
+        if (!drop) out.append(s.substr(i, len));
+        i += len;
+    }
+    return out;
+}
 
 bool is_valid_request_id(std::string_view id) {
     if (id.empty() || id.size() > kMaxIdLength) return false;
@@ -217,7 +241,7 @@ Decoded<Request> request_from_json(const json& j) {
     }
     auto ik = j.find("idempotency_key");
     if (ik != j.end()) {
-        if (!ik->is_string() || ik->get<std::string>().empty() || ik->get<std::string>().size() > kMaxIdempotencyKey)
+        if (!ik->is_string() || ik->get<std::string>().empty() || utf8_length(ik->get<std::string>()) > kMaxIdempotencyKey)
             return fail<Request>(ErrorCode::InvalidRequest, "idempotency_key must be a string of 1..128 chars", id);
         r.idempotency_key = ik->get<std::string>();
     }
@@ -301,7 +325,8 @@ Decoded<ServerMessage> decode_server_message(std::string_view text, const Limits
     if (!parsed) return fail<ServerMessage>(ErrorCode::ProtocolError, parsed.error.message);
     const json& j = *parsed.value;
     Decoded<ServerMessage> d;
-    if (j.is_object() && j.contains("type")) {
+    // PROTOCOL.md §2: an event iff type == "event"; anything else is a response.
+    if (j.is_object() && j.contains("type") && j["type"] == "event") {
         auto e = event_from_json(j);
         if (!e) return fail<ServerMessage>(e.error.code, e.error.message);
         d.value = std::move(*e.value);

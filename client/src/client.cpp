@@ -143,6 +143,7 @@ struct Client::Impl {
     ConnectionOptions opts;
     ConnectionState state = ConnectionState::Disconnected;
     bool stopping = false;
+    bool revoked = false;  // the server said this device was revoked: do not reconnect
     std::thread io;
     StateHandler state_handler;
     std::optional<ServerHello> hello;
@@ -162,6 +163,9 @@ struct Client::Impl {
     std::shared_ptr<ITransport> transport;
     std::optional<proto::Digest256> session_key;
     std::uint64_t next_seq = 1;
+    // PROTOCOL.md §4.3: nothing is sent between auth.login and its answer; calls made meanwhile wait here.
+    bool login_pending = false;
+    std::vector<proto::Request> held;
 
     void set_state(ConnectionState s) {
         StateHandler h;
@@ -180,6 +184,8 @@ struct Client::Impl {
             transport = e.transport;
             session_key = e.session_key;
             next_seq = 1;
+            login_pending = false;
+            held.clear();
         }
         {
             std::lock_guard<std::mutex> lock(mu);
@@ -212,6 +218,8 @@ struct Client::Impl {
             if (transport == t) {
                 transport.reset();
                 session_key.reset();
+                login_pending = false;
+                held.clear();
             }
         }
         t->close();
@@ -220,7 +228,7 @@ struct Client::Impl {
         {
             std::lock_guard<std::mutex> lock(mu);
             failed = take_all_pending(make_error(ErrorCode::TransportError, "connection lost"));
-            reconnect = !stopping && opts.reconnect.enabled;
+            reconnect = !stopping && opts.reconnect.enabled && !revoked;
         }
         run(failed);
         set_state(reconnect ? ConnectionState::Reconnecting : ConnectionState::Disconnected);
@@ -238,7 +246,11 @@ struct Client::Impl {
 
     // Returns false when the I/O thread should exit.
     bool reconnect() {
-        if (!opts.reconnect.enabled) return false;
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            if (!opts.reconnect.enabled || revoked) return false;  // a revoked device never reconnects (§4.2)
+        }
+        std::chrono::milliseconds server_wait{0};  // Retry-After of a full server (PROTOCOL.md §1)
         for (int attempt = 0;; ++attempt) {
             std::optional<DeviceCredentials> c;
             {
@@ -249,7 +261,7 @@ struct Client::Impl {
                     return false;
                 }
                 lock.unlock();
-                auto delay = backoff(attempt);
+                auto delay = std::max(backoff(attempt), server_wait);
                 lock.lock();
                 if (cv.wait_for(lock, delay, [&] { return stopping; })) return false;
                 c = creds;
@@ -267,6 +279,11 @@ struct Client::Impl {
                 resubscribe();
                 return true;
             }
+            // Untrusted input (PROTOCOL.md L2): only an integer counts, clamped to 0..300000 ms.
+            const auto ra = e.error().details.find("retry_after_ms");
+            server_wait = std::chrono::milliseconds(ra != e.error().details.end() && ra->is_number_integer()
+                                                        ? std::clamp<long long>(ra->get<long long>(), 0, 300000)
+                                                        : 0);
             // Revoked or unknown device: retrying cannot succeed.
             if (e.code() == ErrorCode::Unauthenticated) {
                 set_state(ConnectionState::Disconnected);
@@ -292,6 +309,12 @@ struct Client::Impl {
         if (!msg) return false;  // shortcut: malformed server messages are dropped silently, no logging hook yet
         if (auto* r = std::get_if<proto::Response>(&*msg.value)) {
             bool expired = !r->ok && r->error.code == ErrorCode::SessionExpired;
+            // PROTOCOL.md §4.2: an unsolicited UNAUTHENTICATED (id null) means this device was revoked.
+            if (!r->id && !r->ok && r->error.code == ErrorCode::Unauthenticated) {
+                std::lock_guard<std::mutex> lock(mu);
+                revoked = true;
+                return true;
+            }
             if (!r->id) return expired;
             Completion done;
             {
@@ -328,6 +351,21 @@ struct Client::Impl {
         EventMessage em{ev.event, ev.event_id, ev.ts, ev.seq, ev.source, ev.correlation_id, std::move(ev.payload)};
         for (auto& h : handlers) h(em);
         return false;
+    }
+
+    // The auth.login answer arrived: install the session key (on success) and send the held calls.
+    void login_answered(const std::optional<proto::Digest256>& key) {
+        std::lock_guard<std::mutex> lock(send_mu);
+        if (key) {
+            session_key = key;
+            next_seq = 1;
+        }
+        login_pending = false;
+        std::lock_guard<std::mutex> plock(mu);  // order send_mu -> mu, as nowhere takes them the other way
+        for (const auto& r : held)  // a call whose deadline passed meanwhile was already failed: never send it
+            if (transport && pending.count(r.id))
+                transport->send(session_key ? proto::sign_request(r, next_seq++, *session_key) : proto::encode(r));
+        held.clear();
     }
 
     void sweep_deadlines() {
@@ -414,9 +452,13 @@ struct Client::Impl {
         bool sent = false;
         {
             std::lock_guard<std::mutex> lock(send_mu);
-            if (transport) {
+            if (transport && login_pending) {
+                held.push_back(std::move(req));
+                sent = true;
+            } else if (transport) {
                 std::string text = session_key ? proto::sign_request(req, next_seq++, *session_key) : proto::encode(req);
                 sent = transport->send(text);
+                login_pending = sent && method == "auth.login";
             }
         }
         if (!sent) {
@@ -450,6 +492,7 @@ Result<void> Client::connect(const ConnectionOptions& options) {
         impl_->opts = options;
         impl_->creds = options.credentials;
         impl_->stopping = false;
+        impl_->revoked = false;
     }
     impl_->set_state(ConnectionState::Connecting);
     auto e = establish(options, options.credentials);
@@ -612,18 +655,29 @@ Future<LoginInfo> Client::login(const DeviceCredentials& credentials) {
     json params = {{"device_id", credentials.device_id}, {"client_nonce", client_nonce}, {"proof", *proof}};
     Impl* impl = impl_.get();
     request_async("auth.login", std::move(params), {}, false, [p, impl, credentials, key](Result<json> r) {
-        if (!r) return p->set_value(r.error());
+        if (r.code() == ErrorCode::DeadlineExceeded) {
+            // Outcome unknown: the server may be logged in, so the held calls must not go out unsigned.
+            // Closing fails them with TRANSPORT_ERROR (retryable).
+            std::shared_ptr<ITransport> t;
+            {
+                std::lock_guard<std::mutex> lock(impl->send_mu);
+                t = impl->transport;
+            }
+            if (t) impl->connection_lost(t);
+            return p->set_value(r.error());
+        }
+        if (!r) {
+            impl->login_answered(std::nullopt);
+            return p->set_value(r.error());
+        }
         LoginInfo info;
         try {
             info = detail::parse_login(*r);
         } catch (const std::exception&) {
+            impl->login_answered(std::nullopt);
             return p->set_value(make_error(ErrorCode::ProtocolError, "malformed auth.login result"));
         }
-        {
-            std::lock_guard<std::mutex> lock(impl->send_mu);
-            impl->session_key = key;
-            impl->next_seq = 1;
-        }
+        impl->login_answered(key);
         {
             std::lock_guard<std::mutex> lock(impl->mu);
             impl->creds = credentials;
