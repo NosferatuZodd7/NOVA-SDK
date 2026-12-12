@@ -12,14 +12,17 @@ What is in this repository:
 |---|---|---|
 | `protocol/` | `nova::protocol` | Socket-free protocol library: envelopes, strict JSON validation, error codes, scopes, capabilities, jobs, pairing/login proofs, per-message MAC, SHA-256/HMAC/SHA-1/base64, RFC 6455 frame + handshake codec. Shared with the Bridge server. |
 | `client/` | `nova::client` | C++17 client: connect, pairing, login, typed domain APIs, futures, deadlines, events, reconnect with backoff. TCP WebSocket and in-process transports. |
+| `client/` (`nova/provider.hpp`, `nova/nova_provider.hpp`) | `nova::client` | `ConsoleProvider`: one app-side interface for whatever runs on the console (ten capabilities, each supported, unsupported or untested; six typed errors), and `NovaProvider`, its NOVA implementation. Contract: [docs/PROVIDER.md](docs/PROVIDER.md). |
 | `capi/` | `nova::c`, `nova::c_static` | Stable C ABI (`nova/nova_c.h`) for other languages. |
 | `mock_bridge/` | `nova::mock_bridge`, `nova-mock-bridge` | Mock Bridge implementing the server side of the protocol from JSON fixtures (`fixtures/`). For tests and for app development without a console. |
 | `protocol/schemas/` | | JSON Schemas (draft 2020-12) of the wire messages. |
 | `protocol/testvectors/` | | Crypto test vectors (pairing/login proofs, session key, request MAC) for clients written without the SDK, with a Python verifier. |
 | `conformance/` | `nova-conformance` | CLI that checks any Bridge against PROTOCOL.md, one PASS/FAIL/SKIP line per check. |
 
-Status: **0.1.1, unreleased**. Everything here is tested against the mock
-Bridge only. Nothing has been validated on console hardware.
+Status: **0.1.1, unreleased**. Protocol v1 is a freeze candidate, not yet
+declared frozen ([CHANGELOG.md](CHANGELOG.md)). The SDK is tested against its
+mock Bridge, and the conformance tool also against the NOVA Runtime's host
+build. Nothing has been validated on console hardware.
 
 ## Build
 
