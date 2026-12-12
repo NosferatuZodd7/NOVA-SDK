@@ -98,5 +98,9 @@ std::size_t utf8_length(std::string_view s);
 // client_name and other peer-chosen text, made safe to display or log (PROTOCOL.md §4.2): C0/C1
 // controls, DEL and bidirectional formatting characters removed. Input is valid UTF-8.
 std::string display_safe(std::string_view s);
+// Draft 1.2 (PROTOCOL.md §10.1): a path relative to a files root. Empty means the root itself;
+// otherwise at most 1024 code points of segments joined by single '/', none empty, "." or "..", none
+// over 255 bytes, no backslash and no character display_safe() removes. Input is valid UTF-8.
+bool is_valid_files_path(std::string_view p);
 
 }  // namespace nova::protocol

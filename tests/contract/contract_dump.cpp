@@ -94,7 +94,9 @@ int main(int argc, char** argv) {
         must(c.system().get_info(), "getInfo pre-login");
         (void)c.system().get_status().get();  // UNAUTHENTICATED error response
         auto ticket = must(c.pair_begin("contract", ClientKind::Desktop,
-                                        protocol::default_scopes(ClientKind::Desktop).unite(protocol::privileged_scopes())),
+                                        protocol::default_scopes(ClientKind::Desktop)
+                                            .unite(protocol::privileged_scopes())
+                                            .unite(protocol::opt_in_scopes())),
                            "pair_begin");
         (void)c.pair_complete(ticket, "999999").get();
         auto paired = must(c.pair_complete(ticket, "123123"), "pair_complete");
@@ -125,6 +127,15 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(10ms);
         }
         must(c.jobs().list(), "jobs.list");
+        // Draft 1.2 (PROTOCOL.md 10).
+        for (auto [m, p] : {std::pair<const char*, json>{"files.roots", json::object()},
+                            {"files.list", {{"root", "usb0"}, {"path", "music"}, {"limit", 2}}},
+                            {"files.stat", {{"root", "usb0"}, {"path", "readme.txt"}}},
+                            {"klog.read", {{"limit", 2}}}}) {
+            auto r = c.call(m, p).get();
+            if (!r) throw std::runtime_error(std::string(m) + ": " + r.error().message);
+        }
+        bridge.emit_event("files.roots_changed", json::object());
         (void)c.call("nosuch.method").get();
         (void)c.call("plugins.getInfo", {{"id", "missing"}}).get();
         bridge.emit_event("system.warning", {{"message", "contract"}});

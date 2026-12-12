@@ -27,7 +27,7 @@ void usage() {
         "  --port N               port (default 7710, 0 = ephemeral)\n"
         "  --fixtures DIR         fixture directory (default: " NOVA_DEFAULT_FIXTURES_DIR ")\n"
         "  --pairing-code CODE    fixed 6-digit pairing code (default: random per pairing, printed)\n"
-        "  --approve-privileged   grant MANAGE_PLUGINS/ADMIN_OPERATIONS when requested at pairing\n"
+        "  --approve-privileged   grant MANAGE_PLUGINS/ADMIN_OPERATIONS/READ_KERNEL_LOG when requested at pairing\n"
         "  --provision-device KIND  pre-create a tv|desktop device and print its credentials as JSON\n"
         "  --job-step-ms N        job progress interval (default 500)\n"
         "  --no-rate-limits       disable request/login rate limits\n"

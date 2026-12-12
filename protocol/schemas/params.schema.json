@@ -612,6 +612,82 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "files.roots"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/files.roots"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "files.list"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/files.list"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "files.stat"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/files.stat"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "klog.read"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/klog.read"
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -645,7 +721,7 @@
         },
         "requested_scopes": {
           "type": "array",
-          "maxItems": 10,
+          "maxItems": 12,
           "items": {
             "enum": [
               "READ_SYSTEM",
@@ -657,7 +733,9 @@
               "MANAGE_PLUGINS",
               "MANAGE_PROFILES",
               "MANAGE_JOBS",
-              "ADMIN_OPERATIONS"
+              "ADMIN_OPERATIONS",
+              "READ_FILES",
+              "READ_KERNEL_LOG"
             ]
           }
         },
@@ -960,6 +1038,85 @@
       "required": [
         "job_id"
       ]
+    },
+    "files.roots": {
+      "type": "object",
+      "properties": {}
+    },
+    "files.list": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 1024,
+          "pattern": "^$|^(?!\\.\\.?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]{1,255}(?:/(?!\\.\\.?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]{1,255})*$",
+          "description": "Draft 1.2, PROTOCOL.md 10.1: relative to the root; empty or absent means the root. Bidirectional formatting characters are also refused (prose)."
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      },
+      "required": [
+        "root"
+      ]
+    },
+    "files.stat": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 1024,
+          "pattern": "^$|^(?!\\.\\.?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]{1,255}(?:/(?!\\.\\.?(?:/|$))[^/\\\\\\u0000-\\u001f\\u007f-\\u009f]{1,255})*$",
+          "description": "Draft 1.2, PROTOCOL.md 10.1: relative to the root; empty or absent means the root. Bidirectional formatting characters are also refused (prose)."
+        }
+      },
+      "required": [
+        "root"
+      ]
+    },
+    "klog.read": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        }
+      }
     }
   }
 }

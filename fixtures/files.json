@@ -1,0 +1,19 @@
+{
+  "_comment": "SIMULATED read-only file roots for the mock (PROTOCOL.md section 10, draft 1.2). A symlink entry is never followed.",
+  "roots": [
+    {
+      "id": "usb0",
+      "available": true,
+      "free_bytes": 1048576,
+      "entries": [
+        {"path": "music", "type": "dir", "mtime": "2026-12-01T10:00:00.000Z"},
+        {"path": "music/one.flac", "type": "file", "size": 1000, "mtime": "2026-12-01T10:00:01.000Z"},
+        {"path": "music/three.flac", "type": "file", "size": 3000, "mtime": "2026-12-01T10:00:03.000Z"},
+        {"path": "music/two.flac", "type": "file", "size": 2000, "mtime": "2026-12-01T10:00:02.000Z"},
+        {"path": "readme.txt", "type": "file", "size": 12, "mtime": "2026-12-01T09:00:00.000Z"},
+        {"path": "escape-link", "type": "symlink", "mtime": "2026-12-01T09:00:00.000Z"}
+      ]
+    },
+    {"id": "usb1", "available": false, "entries": []}
+  ]
+}

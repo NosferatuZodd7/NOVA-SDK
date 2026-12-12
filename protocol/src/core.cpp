@@ -95,7 +95,8 @@ std::optional<ErrorInfo> error_info_from_json(const json& j) {
 namespace {
 constexpr std::array<std::string_view, kScopeCount> kScopeNames = {
     "READ_SYSTEM", "READ_LIBRARY", "READ_TELEMETRY", "READ_DIAGNOSTICS", "MEDIA_STREAM",
-    "MEDIA_EXPORT", "MANAGE_PLUGINS", "MANAGE_PROFILES", "MANAGE_JOBS", "ADMIN_OPERATIONS"};
+    "MEDIA_EXPORT", "MANAGE_PLUGINS", "MANAGE_PROFILES", "MANAGE_JOBS", "ADMIN_OPERATIONS",
+    "READ_FILES", "READ_KERNEL_LOG"};
 }
 
 std::string_view to_string(Scope s) { return kScopeNames[std::size_t(s)]; }
@@ -138,7 +139,9 @@ ScopeSet default_scopes(ClientKind kind) {
     return tv.unite(ScopeSet{Scope::MediaExport, Scope::ManageProfiles, Scope::ManageJobs});
 }
 
-ScopeSet privileged_scopes() { return ScopeSet{Scope::ManagePlugins, Scope::AdminOperations}; }
+ScopeSet privileged_scopes() { return ScopeSet{Scope::ManagePlugins, Scope::AdminOperations, Scope::ReadKernelLog}; }
+
+ScopeSet opt_in_scopes() { return ScopeSet{Scope::ReadFiles}; }
 
 // ---------------------------------------------------------------- time
 
@@ -333,6 +336,11 @@ const std::vector<MethodInfo>& all_methods() {
         {"jobs.get", S::ReadSystem, "jobs", false, false},
         {"jobs.list", S::ReadSystem, "jobs", false, false},
         {"jobs.cancel", S::ManageJobs, "jobs", false, false},
+        // Draft 1.2 (PROTOCOL.md §10): not released, needs hardware test.
+        {"files.roots", S::ReadFiles, "files.read", false, false},
+        {"files.list", S::ReadFiles, "files.read", false, false},
+        {"files.stat", S::ReadFiles, "files.read", false, false},
+        {"klog.read", S::ReadKernelLog, "klog.read", false, false},
     };
     return methods;
 }
@@ -348,7 +356,8 @@ const std::vector<std::string_view>& all_event_names() {
         "hello", "device.connected", "device.disconnected", "game.launching", "game.started", "game.exited",
         "plugin.loaded", "plugin.failed", "session.started", "session.ended",
         "storage.changed", "system.warning", "system.health_changed", "job.started", "job.progress",
-        "job.completed", "job.failed", "job.cancelled", "update.completed"};
+        "job.completed", "job.failed", "job.cancelled", "update.completed",
+        "files.roots_changed"};  // draft 1.2
     return names;
 }
 

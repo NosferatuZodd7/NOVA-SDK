@@ -71,8 +71,8 @@ of sending the held calls unsigned; they fail with `TRANSPORT_ERROR`
 (retryable; `unreachable` in ConsoleProvider terms).
 
 `pair_begin` requests the kind's default scopes unless a `ScopeSet` is passed.
-`MANAGE_PLUGINS` and `ADMIN_OPERATIONS` are only granted if approved through
-the provider (some never grant them); check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
+`MANAGE_PLUGINS` and `ADMIN_OPERATIONS` (and, draft 1.2, `READ_KERNEL_LOG`) are only granted if approved through
+the provider (some never grant them); draft 1.2 `READ_FILES` only if the set names it; check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
 connection that ran `pair_begin`: if the client reconnects in between, the
 pairing answers `NOT_FOUND` and has to be started again (closing that
 connection cancels the pairing). While another pairing is pending,

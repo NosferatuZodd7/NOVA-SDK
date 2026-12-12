@@ -22,7 +22,8 @@ void usage() {
         "  --code CODE         pairing code (when the Bridge uses a known/fixed code)\n"
         "  --code-file PATH    read the code from PATH after auth.pair.begin (polled until --code-timeout-ms);\n"
         "                      the last 6-digit number in the file is used\n"
-        "  --code-stdin        read the code from stdin after auth.pair.begin\n"
+        "  --code-stdin        read the code from stdin after auth.pair.begin (asked twice: the draft 1.2\n"
+        "                      files/klog checks pair a second device with READ_FILES and READ_KERNEL_LOG)\n"
         "  --limits            also run slow/disruptive limit checks (frame size, pipelining, idle timeout,\n"
         "                      rate limit, failed pairing proofs and logins; the last two block\n"
         "                      pairing and logins from this address for ~1 minute)\n"
@@ -32,7 +33,7 @@ void usage() {
         "  --timeout-ms N      per-request timeout (default 5000)\n"
         "  --job-timeout-ms N  time for a job to finish (default 30000)\n"
         "Exit status: 0 all checks passed or skipped, 1 a check failed, 2 usage error.\n"
-        "The run pairs one desktop device; without --revoke-self it stays paired.");
+        "The run pairs two desktop devices; without --revoke-self they stay paired.");
 }
 
 std::optional<std::string> last_code(const std::string& text) {
@@ -90,12 +91,14 @@ int main(int argc, char** argv) {
             return last_code(line);
         }
         if (!code_file.empty()) {
+            // A later pairing (the draft 1.2 checks pair a second device) waits for a new code.
+            static std::string previous;
             auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(code_timeout_ms);
             while (std::chrono::steady_clock::now() < deadline) {
                 std::ifstream in(code_file);
                 std::stringstream ss;
                 ss << in.rdbuf();
-                if (auto c = last_code(ss.str())) return c;
+                if (auto c = last_code(ss.str()); c && *c != previous) return previous = *c;
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }

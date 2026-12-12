@@ -1,0 +1,10 @@
+{
+  "_comment": "SIMULATED kernel log lines for the mock's klog.read (PROTOCOL.md section 10, draft 1.2).",
+  "lines": [
+    {"ts": "2026-12-11T10:00:00.000Z", "text": "simulated kernel line 1"},
+    {"ts": "2026-12-11T10:00:00.100Z", "text": "simulated kernel line 2"},
+    {"ts": "2026-12-11T10:00:00.200Z", "text": "simulated kernel line 3"},
+    {"ts": "2026-12-11T10:00:00.300Z", "text": "simulated kernel line 4"},
+    {"ts": "2026-12-11T10:00:00.400Z", "text": "simulated kernel line 5"}
+  ]
+}

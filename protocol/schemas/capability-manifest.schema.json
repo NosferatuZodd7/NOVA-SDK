@@ -26,7 +26,9 @@
         "MANAGE_PLUGINS",
         "MANAGE_PROFILES",
         "MANAGE_JOBS",
-        "ADMIN_OPERATIONS"
+        "ADMIN_OPERATIONS",
+        "READ_FILES",
+        "READ_KERNEL_LOG"
       ]
     },
     "capability": {

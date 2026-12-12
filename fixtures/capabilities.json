@@ -381,6 +381,49 @@
         "emitted only when triggered through MockBridge::emit_event"
       ],
       "version": "1.0"
+    },
+    {
+      "id": "files.read",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_FILES",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "draft 1.2: not released, needs hardware test",
+        "metadata only: no file bytes",
+        "simulated roots (fixtures/files.json)"
+      ],
+      "version": "1.2"
+    },
+    {
+      "id": "klog.read",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_KERNEL_LOG",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "draft 1.2: not released, needs hardware test",
+        "relay of the activator's klog service; unavailable when that service is off",
+        "simulated lines (fixtures/klog.json)"
+      ],
+      "version": "1.2"
+    },
+    {
+      "id": "events.files.roots_changed",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_SYSTEM",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "draft 1.2"
+      ],
+      "version": "1.2"
     }
   ]
 }

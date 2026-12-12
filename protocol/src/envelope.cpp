@@ -76,6 +76,18 @@ std::string display_safe(std::string_view s) {
     return out;
 }
 
+bool is_valid_files_path(std::string_view p) {
+    if (p.empty()) return true;
+    if (utf8_length(p) > 1024 || p.find('\\') != std::string_view::npos || display_safe(p) != p) return false;
+    for (std::size_t i = 0; i <= p.size();) {
+        std::size_t j = std::min(p.find('/', i), p.size());
+        auto seg = p.substr(i, j - i);
+        if (seg.empty() || seg == "." || seg == ".." || seg.size() > 255) return false;
+        i = j + 1;
+    }
+    return true;
+}
+
 bool is_valid_request_id(std::string_view id) {
     if (id.empty() || id.size() > kMaxIdLength) return false;
     for (char c : id)

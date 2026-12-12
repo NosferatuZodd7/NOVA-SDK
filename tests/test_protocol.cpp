@@ -199,6 +199,24 @@ TEST_CASE(scopes_and_defaults) {
     CHECK(!client_kind_from_string("phone").has_value());
 }
 
+// Draft 1.2 (PROTOCOL.md 10): READ_FILES is opt-in, READ_KERNEL_LOG privileged; neither is a default.
+TEST_CASE(draft_1_2_scopes_and_paths) {
+    for (auto kind : {ClientKind::Tv, ClientKind::Desktop}) {
+        CHECK(!default_scopes(kind).has(Scope::ReadFiles));
+        CHECK(!default_scopes(kind).has(Scope::ReadKernelLog));
+    }
+    CHECK(opt_in_scopes() == ScopeSet{Scope::ReadFiles});
+    CHECK(privileged_scopes().has(Scope::ReadKernelLog) && !privileged_scopes().has(Scope::ReadFiles));
+    CHECK(ScopeSet::from_strings({"READ_FILES", "READ_KERNEL_LOG"})->bits() == ((1u << 10) | (1u << 11)));
+    CHECK(*find_method("klog.read")->scope == Scope::ReadKernelLog);
+    CHECK_EQ(find_method("files.list")->capability, "files.read");
+    for (const char* ok : {"", "a", "a/b.txt", ".hidden/x", "\xc3\xa9t\xc3\xa9"}) CHECK(is_valid_files_path(ok));
+    for (const char* bad : {"/a", "a/", "a//b", "..", "a/../b", "./a", "a/.", "a\\b", "a\x01" "b", "a\xe2\x80\xae" "b"})
+        CHECK(!is_valid_files_path(bad));
+    CHECK(!is_valid_files_path(std::string(256, 'x')));
+    CHECK(is_valid_files_path(std::string(255, 'x')));
+}
+
 TEST_CASE(capability_and_job_json) {
     Capability c;
     c.id = "telemetry.metrics";

@@ -1,6 +1,9 @@
 # NOVA Bridge protocol — version 1.0
 
-Status: **draft contract, v1.0**. This file is the single source of truth for the
+Status: **draft contract, v1.0** (not frozen). Section 10 adds **draft 1.2**
+items (read-only files metadata and a kernel-log relay): an additive minor that
+is **not released and needs a hardware test**; nothing in it is frozen either.
+This file is the single source of truth for the
 wire format shared by NOVA-SDK (clients) and the NOVA Runtime (repository
 NOVA-HEN, the Bridge server).
 OrbisLink and OrbisLinkTV link here instead of copying it.
@@ -209,21 +212,25 @@ more scopes for something the provider does not implement.
 ### 4.1 Scopes
 `READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`,
 `MEDIA_STREAM`, `MEDIA_EXPORT`, `MANAGE_PLUGINS`, `MANAGE_PROFILES`,
-`MANAGE_JOBS`, `ADMIN_OPERATIONS`.
+`MANAGE_JOBS`, `ADMIN_OPERATIONS`. Draft 1.2 (§10): `READ_FILES`,
+`READ_KERNEL_LOG`.
 
 Default grant by `client_kind`:
 - `tv`: `READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`, `MEDIA_STREAM`.
 - `desktop`: the above plus `MEDIA_EXPORT`, `MANAGE_PROFILES`, `MANAGE_JOBS`.
 - `MANAGE_PLUGINS` and `ADMIN_OPERATIONS` are never granted by default; the user
   must approve them during pairing through the provider. A provider that has
-  no way to ask never grants them.
+  no way to ask never grants them. Draft 1.2: `READ_KERNEL_LOG` is privileged
+  in the same way (the kernel log is system-wide and unredacted).
+- Draft 1.2: `READ_FILES` is **opt-in**: in no default, granted to either
+  kind only when `requested_scopes` names it, and needs no approval.
 - `requested_scopes` absent or empty requests the default grant. Otherwise the
   request is the known names in it: names a 1.0 server does not know (from a
   newer minor) are ignored, not an error, so a list of only unknown names
   requests no scope. The grant is never more than requested and approved:
-  for the non-privileged scopes the kind's default set is the ceiling (a `tv`
-  client that asks for `MANAGE_JOBS` does not get it); a privileged scope
-  needs the user's approval (above).
+  for the non-privileged scopes the kind's default set (plus the opt-in
+  scopes) is the ceiling (a `tv` client that asks for `MANAGE_JOBS` does not
+  get it); a privileged scope needs the user's approval (above).
 - Clients request only the scopes they need (§4.5).
 
 ### 4.2 Pairing
@@ -458,6 +465,10 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | `events.subscribe {events:[pattern]}` / `events.unsubscribe {events?:[pattern]}` | `READ_SYSTEM` | `events` | §8 |
 | `jobs.get {job_id}` / `jobs.list` | `READ_SYSTEM` | `jobs` | `result` only with the starting method's scope (§7) |
 | `jobs.cancel {job_id}` | `MANAGE_JOBS` + the starting method's scope (§7) | `jobs` | |
+| `files.roots` | `READ_FILES` | `files.read` | **draft 1.2** (§10.1) |
+| `files.list {root, path?, cursor?, limit?}` | `READ_FILES` | `files.read` | **draft 1.2**; paginated, `limit` ≤ 200 |
+| `files.stat {root, path?}` | `READ_FILES` | `files.read` | **draft 1.2** |
+| `klog.read {cursor?, limit?}` | `READ_KERNEL_LOG` | `klog.read` | **draft 1.2** (§10.2); a tail, not a page |
 
 There is no shell, memory, process-control or arbitrary-path method, and there
 will not be one in the public API.
@@ -487,7 +498,8 @@ without `result`. `jobs.cancel` needs `MANAGE_JOBS` and that scope, otherwise
 `hello`, `device.connected`, `device.disconnected`, `game.launching`,
 `game.started`, `game.exited`, `plugin.loaded`, `plugin.failed`,
 `session.started`, `session.ended`, `storage.changed`,
-`system.warning`, `system.health_changed`, `job.*`, `update.completed`.
+`system.warning`, `system.health_changed`, `job.*`, `update.completed`;
+draft 1.2: `files.roots_changed`.
 A provider only emits the events it can observe; the capability manifest lists
 event support as capability `events.<name>`.
 
@@ -509,6 +521,9 @@ listed):
   the scope of the method that started the job.
 - `update.completed` `{version}`: a NOVA update was installed (when it takes
   effect is up to the provider).
+- `files.roots_changed` `{}` (draft 1.2): a files root became available or
+  unavailable (for example a USB drive); re-read `files.roots`. Not the same
+  as `storage.changed`, which is about the provider's own storage.
 - `session.started` `{session_id, device_id}`: a device logged in on some
   connection (a Bridge session, as listed by `sessions.list`, began).
 - `session.ended` `{session_id, device_id}`: that session ended because its
@@ -545,6 +560,82 @@ What every 1.x receiver tolerates, so that minors stay additive:
 - unknown capability ids and event names: ignored; a pattern such as `*` may
   deliver events the client does not know;
 - unknown error codes: handled by `retryable` (§3).
+
+## 10. Draft 1.2: read-only files and the kernel-log relay
+
+**Draft, not released, needs a hardware test.** Additive to 1.0 (§9): a 1.0
+client never sees these names unless it asks for them, and a server without
+them answers `METHOD_NOT_FOUND`. The wire `version` stays `"1.0"` until 1.2 is
+released. Nothing here is frozen, and none of it changes pairing: §4.2 is
+unchanged, and the only new privileged scope (`READ_KERNEL_LOG`) follows the
+existing rule that a provider with no way to ask never grants it.
+
+Capabilities (§5): `files.read` (`READ_FILES`) and `klog.read`
+(`READ_KERNEL_LOG`), each with `limitations` strings that say what the
+provider can and cannot do; `events.files.roots_changed` (`READ_SYSTEM`).
+Their `version` is `"1.2"`. Check order is §3.1 as for every method:
+`CAPABILITY_UNSUPPORTED` before `PERMISSION_DENIED`, which comes before any
+params check.
+
+### 10.1 Files (metadata only)
+
+There is still no arbitrary-path method (§6): every path is relative to a
+**root** the provider chose and announces. Roots are read-only in 1.2, and no
+file content travels: file bytes wait for a transfer decision (§1: no binary
+data, 256 KiB per message).
+
+- `files.roots` → `{roots: [{id, available, writable, free_bytes?}]}`. `id` is
+  1..64 characters; `writable` is `false` in 1.2; `available` is `false` while
+  the root cannot be reached (a drive not inserted, or not visible to the
+  provider). `free_bytes` is an integer when known.
+- `path`: absent, `null` or `""` means the root itself. Otherwise at most 1024
+  code points of segments joined by single `/`; no empty segment, no `.` or
+  `..`, no segment over 255 bytes, no leading or trailing `/`, no backslash,
+  and no character the display-safe rule of §4.2 removes. Anything else is
+  `INVALID_REQUEST` (NOVA-SDK: `nova::protocol::is_valid_files_path`).
+- A provider never follows a symbolic link. A path that names a missing
+  entry, passes through a symbolic link, lies in an area the provider hides
+  (its own data, other homebrew's secrets, system trees) or resolves outside
+  the root is `NOT_FOUND`; the error does not say which.
+- Root errors, after the params check: unknown `root` → `NOT_FOUND`; a root
+  that is not available now → `CAPABILITY_UNAVAILABLE` (retryable).
+- Entry = `{name, type: dir|file|symlink|other, size?, mtime?}`. `size` (bytes)
+  is given for files; `mtime` is an ISO-8601 UTC timestamp. For the root itself
+  `name` is `""`.
+- `files.list {root, path?, cursor?, limit?}` → a page (Appendix B) of the
+  entries of a directory, sorted by name (byte order). Listing something that
+  is not a directory, including a symbolic link, is `NOT_FOUND`. Entries whose
+  name is not valid UTF-8 or contains a character §4.2 removes, and entries in
+  hidden areas, are left out. The cursor is a position: entries added or
+  removed between pages may be skipped or repeated. A provider that reads only
+  part of a very large directory adds `truncated: true` to the page; the entries
+  it did not read are then not listed on any page.
+- `files.stat {root, path?}` → one Entry. A symbolic link is reported as
+  `type: "symlink"` (the link itself; its target is never read or shown).
+
+### 10.2 Kernel log relay
+
+- `klog.read {cursor?, limit?}` → `{items: [{ts, text}], next_cursor, lost?}`.
+  The provider keeps a bounded buffer of recent kernel-log lines; NOVA fills it
+  as a client of the activator's own klog service and never opens the kernel
+  log device itself, so it takes no lines away from the user's tools. The
+  capability is unavailable (`CAPABILITY_UNAVAILABLE`, retryable) while that
+  service is off.
+- A tail, not an Appendix B page: `next_cursor` is always a string; read again
+  with it to get the lines that arrived since. Without `cursor` the read starts
+  at the oldest line kept. `limit` is 1..200 (default 50); a server may return
+  fewer items to stay under 256 KiB.
+- `lost`: lines dropped from the buffer between `cursor` and the first item
+  (the buffer overflowed); absent or 0 when none.
+- A cursor that is malformed, from an earlier run of the provider, or ahead of
+  the newest line → `INVALID_REQUEST`; read again without one.
+- `ts` is when the provider received the line (ISO-8601 UTC). `text` is one
+  line without its line break, made valid UTF-8 and display-safe (§4.2), and
+  may be cut to a provider limit. The content is system-wide and **not
+  redacted**: other programs' output, paths and addresses. That is why the
+  scope is privileged; `diagnostics.getLogs` stays the redacted log of the
+  provider itself.
+- No event: a client polls.
 
 ## Appendix A. Test vectors
 
@@ -627,3 +718,7 @@ notifications (it drops the oldest first).
 | `notifications.list` | `{notifications: [{id, ts, level, title, message, acknowledged}]}` (at most 100); `acknowledge` → `{id, acknowledged: true}` |
 | `events.subscribe` / `events.unsubscribe` | `{subscribed: [pattern]}`: the connection's patterns after the call (§8) |
 | `jobs.get` / `jobs.cancel` | Job (§7); `jobs.list` → `{jobs: [Job]}`, every job the server keeps, at most 100 (not paginated in 1.0) |
+| `files.roots` (draft 1.2) | `{roots: [{id, available, writable, free_bytes?}]}` (§10.1) |
+| `files.list` (draft 1.2) | page of Entry; Entry = `{name, type: dir\|file\|symlink\|other, size?, mtime?}` (§10.1) |
+| `files.stat` (draft 1.2) | one Entry |
+| `klog.read` (draft 1.2) | `{items: [{ts, text}], next_cursor: string, lost?}`: a tail, `next_cursor` always present (§10.2) |

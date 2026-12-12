@@ -153,7 +153,7 @@ struct MockBridge::Impl {
     std::map<std::string, std::deque<Clock::time_point>> failed_logins;  // by address
 
     // fixtures
-    json system, caps_fixture, library, plugins, profiles, telemetry, diagnostics, notifications;
+    json system, caps_fixture, library, plugins, profiles, telemetry, diagnostics, notifications, files, klog;
     std::string provider_id = "mock";
     std::optional<std::string> active_profile;
 
@@ -178,6 +178,8 @@ struct MockBridge::Impl {
         telemetry = load_fixture(dir, "telemetry.json", false);
         diagnostics = load_fixture(dir, "diagnostics.json", false);
         notifications = load_fixture(dir, "notifications.json", false);
+        files = load_fixture(dir, "files.json", false);
+        klog = load_fixture(dir, "klog.json", false);
         if (!caps_fixture.is_object() || !caps_fixture.contains("capabilities") ||
             !caps_fixture["capabilities"].is_array())
             throw std::runtime_error("mock bridge: capabilities.json must be {\"capabilities\": [...]}");
@@ -204,6 +206,84 @@ struct MockBridge::Impl {
         ensure(telemetry, "metrics");
         ensure(diagnostics, "logs");
         ensure(notifications, "notifications");
+        ensure(files, "roots");
+        ensure(klog, "lines");
+    }
+
+    // ---------------------------------------------------------------- files, klog (draft 1.2, PROTOCOL.md 10)
+
+    // The root named by params.root: unknown -> NOT_FOUND, unavailable -> CAPABILITY_UNAVAILABLE.
+    const json& files_root(const std::string& id) const {
+        for (const auto& r : files["roots"])
+            if (r.value("id", "") == id) {
+                if (!r.value("available", true)) throw Fail(ErrorCode::CapabilityUnavailable, "root " + id + " is not available now");
+                return r;
+            }
+        throw Fail(ErrorCode::NotFound, "unknown root");
+    }
+    static std::string files_path(const proto::Request& req) {
+        auto it = req.params.find("path");
+        if (it == req.params.end() || it->is_null()) return "";
+        if (!it->is_string() || !proto::is_valid_files_path(it->get<std::string>()))
+            throw Fail(ErrorCode::InvalidRequest, "path must be a relative path inside the root (PROTOCOL.md 10.1)");
+        return it->get<std::string>();
+    }
+    // The entry at `path` ("" = the root). Every parent must be a directory: a symbolic link is never
+    // followed, so a path through one is NOT_FOUND like a missing one.
+    static json files_entry(const json& root, const std::string& path) {
+        if (path.empty()) return {{"name", ""}, {"type", "dir"}};
+        for (std::size_t i = path.find('/'); i != std::string::npos; i = path.find('/', i + 1)) {
+            json parent = files_entry(root, path.substr(0, i));
+            if (parent.value("type", "") != "dir") throw Fail(ErrorCode::NotFound, "no such path");
+        }
+        for (const auto& e : root["entries"])
+            if (e.value("path", "") == path) {
+                json out = {{"name", path.substr(path.rfind('/') == std::string::npos ? 0 : path.rfind('/') + 1)},
+                            {"type", e.value("type", "other")}};
+                if (e.contains("size") && out["type"] == "file") out["size"] = e["size"];
+                if (e.contains("mtime")) out["mtime"] = e["mtime"];
+                return out;
+            }
+        throw Fail(ErrorCode::NotFound, "no such path");
+    }
+    // PROTOCOL.md 3.1 step 10: every param is checked before the root is looked up.
+    json files_list(const proto::Request& req) const {
+        const std::string id = param_str(req, "root", 64), path = files_path(req);
+        auto [off, lim] = page_params(req);
+        const json& root = files_root(id);
+        if (files_entry(root, path).value("type", "") != "dir") throw Fail(ErrorCode::NotFound, "not a directory");
+        std::vector<std::string> names;
+        for (const auto& e : root["entries"]) {
+            std::string p = e.value("path", "");
+            auto slash = p.rfind('/');
+            if ((slash == std::string::npos ? std::string() : p.substr(0, slash)) == path) names.push_back(p);
+        }
+        std::sort(names.begin(), names.end());
+        json items = json::array();
+        for (const auto& n : names) items.push_back(files_entry(root, n));
+        return make_page(items, off, lim);
+    }
+    // klog.read: cursor "<instance>.<seq>"; next_cursor is always present (a tail, not a page).
+    json klog_read(const proto::Request& req) const {
+        std::size_t limit = 50, from = 0;
+        if (auto it = req.params.find("limit"); it != req.params.end()) {
+            if (!it->is_number_integer() || it->get<long long>() < 1 || it->get<long long>() > (long long)proto::kMaxPageLimit)
+                throw Fail(ErrorCode::InvalidRequest, "limit must be an integer in 1..200");
+            limit = it->get<std::size_t>();
+        }
+        const std::size_t total = klog["lines"].size();
+        if (auto it = req.params.find("cursor"); it != req.params.end() && !it->is_null()) {
+            std::string c = it->is_string() ? it->get<std::string>() : "";
+            const std::string prefix = instance + ".";
+            std::string n = c.compare(0, prefix.size(), prefix) == 0 ? c.substr(prefix.size()) : "";
+            if (n.empty() || n.size() > 9 || n.find_first_not_of("0123456789") != std::string::npos || std::stoul(n) > total)
+                throw Fail(ErrorCode::InvalidRequest, "unknown or stale cursor: read again without one");
+            from = std::stoul(n);
+        }
+        json items = json::array();
+        std::size_t i = from;
+        for (; i < total && items.size() < limit; ++i) items.push_back(klog["lines"][i]);
+        return {{"items", items}, {"next_cursor", instance + "." + std::to_string(i)}, {"lost", 0}};
     }
 
     // ---------------------------------------------------------------- timers
@@ -603,6 +683,21 @@ struct MockBridge::Impl {
             }
             return job_view(it->second, c);
         }
+        if (m == "files.roots") {
+            json out = json::array();
+            for (const auto& r : files["roots"]) {
+                json o = {{"id", r.value("id", "")}, {"available", r.value("available", true)}, {"writable", false}};
+                if (r.contains("free_bytes")) o["free_bytes"] = r["free_bytes"];
+                out.push_back(o);
+            }
+            return {{"roots", out}};
+        }
+        if (m == "files.list") return files_list(req);
+        if (m == "files.stat") {
+            const std::string id = param_str(req, "root", 64), path = files_path(req);
+            return files_entry(files_root(id), path);
+        }
+        if (m == "klog.read") return klog_read(req);
         if (m == "jobs.list") {
             json out = json::array();
             for (const auto& [id, r] : jobs) out.push_back(job_view(r, c));
@@ -644,7 +739,8 @@ struct MockBridge::Impl {
             auto left = std::chrono::duration_cast<std::chrono::milliseconds>(pairing->expires - Clock::now()).count();
             throw Fail(ErrorCode::Conflict, "another pairing is pending", {{"retry_after_ms", std::max<long long>(1, left)}});
         }
-        ScopeSet approvable = proto::default_scopes(*kind);
+        // Draft 1.2: opt-in scopes (READ_FILES) are granted when named, whatever the kind.
+        ScopeSet approvable = proto::default_scopes(*kind).unite(proto::opt_in_scopes());
         if (cfg.approve_privileged_scopes) approvable = approvable.unite(proto::privileged_scopes());
         Pairing p;
         p.id = "pair-" + proto::random_hex(8);

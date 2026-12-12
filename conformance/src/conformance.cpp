@@ -284,6 +284,9 @@ public:
         if (o_.limits && !fatal_) idle = std::thread([&] { idle_why = idle_timeout(); });
         version_and_errors();
         auto creds = pairing();
+        // Draft 1.2: a second device with the opt-in and privileged scopes, paired before pairing_slot() starts
+        // pairings whose codes are never used.
+        auto draft = creds ? pair_draft_device() : std::nullopt;
         pairing_slot();
         std::unique_ptr<Session> s;
         if (creds) {
@@ -292,14 +295,17 @@ public:
                 integrity(*creds);
                 capabilities_and_scopes(*s, *creds);
                 jobs_and_events(*s, *creds);
+                files_checks(*s, draft);
+                klog_checks(*s, draft);
             }
+            revoke_draft(draft);
         } else {
             for (const char* id : {"login.wrong_proof", "login.foreign_nonce", "login.ok", "system.info_full",
                                    "mac.valid_request", "seq.gap_accepted", "mac.nested_in_params", "mac.missing",
                                    "mac.tampered", "mac.not_last", "login.pipelined_signed", "login.check_order",
                                    "seq.replay", "seq.non_increasing", "capabilities.manifest", "scope.denied",
                                    "jobs.lifecycle", "events.subscribe", "events.subscribe_result",
-                                   "events.subscription_limit"})
+                                   "events.subscription_limit", "files.check_order", "klog.check_order"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
         provider_checks(creds);
@@ -1298,6 +1304,231 @@ private:
                "revoked " + c.device_id + "; its login is refused");
     }
 
+    // ------------------------------------------------------------ draft 1.2: files, klog (PROTOCOL.md 10)
+    // Not released, needs hardware test. The main device holds neither READ_FILES nor READ_KERNEL_LOG; a
+    // second device asks for both (READ_FILES is opt-in, READ_KERNEL_LOG needs the user's approval).
+
+    std::optional<Credentials> pair_draft_device() {
+        auto s = open();
+        if (!s) return std::nullopt;
+        auto requested = proto::default_scopes(proto::ClientKind::Desktop);
+        requested.add(proto::Scope::ReadFiles);
+        requested.add(proto::Scope::ReadKernelLog);
+        const std::string cn = proto::generate_nonce();
+        auto r = call(*s, "auth.pair.begin", {{"client_name", "nova-conformance-draft"}, {"client_kind", "desktop"},
+                                              {"requested_scopes", requested.to_strings()}, {"client_nonce", cn}});
+        const std::string pid = r.ok() && r.resp.result.is_object() ? r.resp.result.value("pairing_id", "") : "";
+        auto code = pid.empty() || !o_.get_pairing_code ? std::nullopt : o_.get_pairing_code();
+        if (!code) return draft_why_ = "second pairing: " + (pid.empty() ? r.describe() : "no pairing code"), std::nullopt;
+        r = call(*s, "auth.pair.complete", {{"pairing_id", pid}, {"proof", proto::pairing_proof(*code, pid, cn)}});
+        std::vector<std::string> names;
+        if (r.ok() && r.resp.result.contains("granted_scopes") && r.resp.result["granted_scopes"].is_array())
+            for (const auto& n : r.resp.result["granted_scopes"]) names.push_back(n.is_string() ? n.get<std::string>() : "?");
+        auto granted = proto::ScopeSet::from_strings(names);
+        if (!r.ok() || !granted || !requested.contains(*granted))
+            return draft_why_ = "second pairing: " + r.describe(), std::nullopt;
+        return Credentials{r.resp.result.value("device_id", ""), r.resp.result.value("device_secret", ""), *granted};
+    }
+
+    // PROTOCOL.md 3.1: support before scope. The main session lacks the scope, so every method answers
+    // CAPABILITY_UNSUPPORTED when the provider does not implement it, else PERMISSION_DENIED, whatever the params.
+    bool check_order(Session& s, const std::string& id, const char* cap_id, std::initializer_list<std::pair<const char*, json>> calls) {
+        auto cap = find_cap(cap_id);
+        const bool supported = cap && cap->supported;
+        const auto want = supported ? proto::ErrorCode::PermissionDenied : proto::ErrorCode::CapabilityUnsupported;
+        std::vector<std::string> wrong;
+        for (const auto& [m, p] : calls) {
+            auto r = call(s, m, p);
+            if (!r.is_error(want)) wrong.push_back(std::string(m) + " -> " + r.describe());
+        }
+        expect(id, wrong.empty(), "expected " + std::string(proto::to_string(want)) + ": " + join(wrong),
+               supported ? "PERMISSION_DENIED without the scope, before params" : "CAPABILITY_UNSUPPORTED before the scope");
+        return supported;
+    }
+
+    // Logs the draft device in when it holds `scope`; otherwise records why the group is skipped.
+    std::unique_ptr<Session> draft_session(const std::optional<Credentials>& d, proto::Scope scope, const std::string& id,
+                                           const std::string& not_granted) {
+        std::string why = !d ? draft_why_ : !d->granted.has(scope) ? not_granted : "";
+        std::unique_ptr<Session> s = why.empty() ? logged_in(*d, &why) : nullptr;
+        if (!s) add(id, d && !d->granted.has(scope) && scope == proto::Scope::ReadFiles ? Status::Fail : Status::Skip, why);
+        return s;
+    }
+
+    static std::vector<std::string> names_of(const Reply& r) {
+        std::vector<std::string> out;
+        if (r.ok() && r.resp.result.contains("items") && r.resp.result["items"].is_array())
+            for (const auto& e : r.resp.result["items"]) out.push_back(e.value("name", ""));
+        return out;
+    }
+
+    void files_checks(Session& main, const std::optional<Credentials>& d) {
+        const bool supported = check_order(main, "files.check_order", "files.read",
+                                           {{"files.roots", json::object()},
+                                            {"files.list", {{"root", "conformance-nonexistent"}, {"path", "../x"}}},
+                                            {"files.stat", {{"limit", 0}}}});
+        if (!supported) return add("files.granted", Status::Skip, "capability files.read not supported");
+        // READ_FILES needs no approval: a provider that implements files.read grants it when it is named.
+        auto s = draft_session(d, proto::Scope::ReadFiles, "files.granted", "READ_FILES was requested by name but not granted");
+        if (!s) return;
+        add("files.granted", Status::Pass, "READ_FILES granted when requested by name");
+        if (!find_cap("files.read")->available) {
+            auto r = call(*s, "files.roots");
+            return expect_error("files.unavailable_rejected", r, proto::ErrorCode::CapabilityUnavailable);
+        }
+        auto r = call(*s, "files.roots");
+        std::string why, avail, unavail;
+        if (!r.ok() || !r.resp.result.contains("roots") || !r.resp.result["roots"].is_array()) why = r.describe();
+        else
+            for (const auto& root : r.resp.result["roots"]) {
+                if (!root.is_object() || !root.contains("id") || !root["id"].is_string() || !root.contains("available") ||
+                    !root["available"].is_boolean() || root.value("writable", true) != false)
+                    why = "malformed root (needs id, available, writable:false in 1.2): " + root.dump();
+                else (root["available"].get<bool>() ? avail : unavail) = root["id"].get<std::string>();
+            }
+        expect("files.roots", why.empty(), why, "available root: " + (avail.empty() ? "none" : avail));
+        if (unavail.empty()) add("files.unavailable_root", Status::Skip, "no root is unavailable now");
+        else expect_error("files.unavailable_root", call(*s, "files.list", {{"root", unavail}}), proto::ErrorCode::CapabilityUnavailable);
+        expect_error("files.unknown_root", call(*s, "files.list", {{"root", "conformance-nonexistent"}}), proto::ErrorCode::NotFound);
+        if (avail.empty()) {
+            for (const char* id : {"files.params", "files.path_escapes", "files.list", "files.paging", "files.stat", "files.symlink_not_followed"})
+                add(id, Status::Skip, "no available root");
+            return;
+        }
+        // Parameters: checked before the root is looked up (PROTOCOL.md 3.1 step 10).
+        std::vector<std::string> wrong;
+        for (const json& p : {json::object(), json{{"root", ""}}, json{{"root", avail}, {"limit", 0}},
+                              json{{"root", avail}, {"limit", 201}}, json{{"root", avail}, {"path", 7}},
+                              json{{"root", "conformance-nonexistent"}, {"limit", 0}}}) {
+            auto rr = call(*s, "files.list", p);
+            if (!rr.is_error(proto::ErrorCode::InvalidRequest)) wrong.push_back(p.dump() + " -> " + rr.describe());
+        }
+        expect("files.params", wrong.empty(), "expected INVALID_REQUEST: " + join(wrong));
+        wrong.clear();
+        for (const char* p : {"..", "../x", "a/../../x", "/", "/etc", "./x", "a//b", "x/", "a\\b"})
+            for (const char* m : {"files.list", "files.stat"}) {
+                auto rr = call(*s, m, {{"root", avail}, {"path", p}});
+                if (!rr.is_error(proto::ErrorCode::InvalidRequest)) wrong.push_back(std::string(m) + " " + p + " -> " + rr.describe());
+            }
+        expect("files.path_escapes", wrong.empty(), "expected INVALID_REQUEST: " + join(wrong));
+
+        // Listing: entries {name, type}; then a directory with at least two entries for paging.
+        auto list = [&](const std::string& path, std::optional<std::string> cursor, int limit) {
+            json p = {{"root", avail}, {"path", path}, {"limit", limit}};
+            if (cursor) p["cursor"] = *cursor;
+            return call(*s, "files.list", p);
+        };
+        r = list("", std::nullopt, 200);
+        why = r.ok() && r.resp.result.contains("items") && r.resp.result["items"].is_array() ? "" : r.describe();
+        std::string symlink, some_entry, some_type;
+        std::vector<std::string> subdirs;
+        std::optional<std::string> paging_dir;
+        if (why.empty()) {
+            if (r.resp.result["items"].size() >= 2) paging_dir = "";
+            for (const auto& e : r.resp.result["items"]) {
+                const std::string n = e.value("name", ""), t = e.value("type", "");
+                if (n.empty() || n.find('/') != std::string::npos || !std::set<std::string>{"dir", "file", "symlink", "other"}.count(t))
+                    why = "malformed entry " + e.dump();
+                if (t == "dir") subdirs.push_back(n);
+                if (t == "symlink" && symlink.empty()) symlink = n;
+                if (some_entry.empty()) some_entry = n, some_type = t;
+            }
+        }
+        expect("files.list", why.empty(), why);
+        for (std::size_t i = 0; !paging_dir && i < subdirs.size() && i < 8; ++i)
+            if (names_of(list(subdirs[i], std::nullopt, 2)).size() >= 2) paging_dir = subdirs[i];
+        if (!paging_dir) {
+            add("files.paging", Status::Skip, "no directory with two entries near the root");
+        } else {
+            auto full = names_of(list(*paging_dir, std::nullopt, 200));
+            std::vector<std::string> paged;
+            std::optional<std::string> cursor;
+            for (int i = 0; i < 400; ++i) {
+                auto pr = list(*paging_dir, cursor, 1);
+                if (!pr.ok() || pr.resp.result["items"].size() > 1) { paged.push_back("<" + pr.describe() + ">"); break; }
+                for (const auto& n : names_of(pr)) paged.push_back(n);
+                const json nc = pr.resp.result.value("next_cursor", json());
+                if (!nc.is_string()) break;
+                cursor = nc.get<std::string>();
+            }
+            expect("files.paging", paged == full, "limit 1 pages gave [" + join(paged) + "], one page gave [" + join(full) + "]",
+                   std::to_string(full.size()) + " entries in " + std::to_string(paged.size()) + " pages");
+        }
+        if (some_entry.empty()) {
+            add("files.stat", Status::Skip, "the root is empty");
+        } else {
+            auto st = call(*s, "files.stat", {{"root", avail}, {"path", some_entry}});
+            auto missing = call(*s, "files.stat", {{"root", avail}, {"path", "conformance-nonexistent-" + proto::random_hex(4)}});
+            expect("files.stat", st.ok() && st.resp.result.value("type", "") == some_type && missing.is_error(proto::ErrorCode::NotFound),
+                   "stat " + some_entry + " -> " + (st.ok() ? st.resp.result.dump() : st.describe()) + "; a missing path -> " + missing.describe());
+        }
+        if (symlink.empty()) return add("files.symlink_not_followed", Status::Skip, "no symbolic link in the root");
+        // Never followed: listing it or a path through it is NOT_FOUND; stat reports the link itself.
+        auto through = list(symlink + "/x", std::nullopt, 1);
+        auto as_dir = list(symlink, std::nullopt, 1);
+        auto st = call(*s, "files.stat", {{"root", avail}, {"path", symlink}});
+        expect("files.symlink_not_followed",
+               through.is_error(proto::ErrorCode::NotFound) && as_dir.is_error(proto::ErrorCode::NotFound) && st.ok() &&
+                   st.resp.result.value("type", "") == "symlink",
+               "list " + symlink + " -> " + as_dir.describe() + "; list through it -> " + through.describe() + "; stat -> " +
+                   (st.ok() ? st.resp.result.dump() : st.describe()));
+    }
+
+    void klog_checks(Session& main, const std::optional<Credentials>& d) {
+        if (!check_order(main, "klog.check_order", "klog.read", {{"klog.read", {{"limit", 0}}}}))
+            return add("klog.read", Status::Skip, "capability klog.read not supported");
+        auto s = draft_session(d, proto::Scope::ReadKernelLog, "klog.read",
+                               "READ_KERNEL_LOG not granted: it needs the user's approval, which a provider with no way to "
+                               "ask never gives (mock: --approve-privileged; host: --approve-elevated)");
+        if (!s) return;
+        auto first = call(*s, "klog.read", {{"limit", 2}});
+        // Never a fake success: with the source off the answer is CAPABILITY_UNAVAILABLE.
+        if (first.is_error(proto::ErrorCode::CapabilityUnavailable))
+            return add("klog.read", Status::Pass, "CAPABILITY_UNAVAILABLE (the klog service is off); paging not checked");
+        auto valid_page = [](const Reply& r, std::size_t limit) {
+            if (!r.ok() || !r.resp.result.contains("items") || !r.resp.result["items"].is_array() ||
+                r.resp.result["items"].size() > limit || !r.resp.result.contains("next_cursor") || !r.resp.result["next_cursor"].is_string())
+                return false;
+            for (const auto& e : r.resp.result["items"])
+                if (!e.contains("ts") || !e["ts"].is_string() || !e.contains("text") || !e["text"].is_string()) return false;
+            return true;
+        };
+        expect("klog.read", valid_page(first, 2), "expected {items:[{ts,text}] (at most limit), next_cursor: string}, got " +
+                                                      (first.ok() ? first.resp.result.dump().substr(0, 200) : first.describe()));
+        std::vector<std::string> wrong;
+        for (const json& p : {json{{"limit", 0}}, json{{"limit", 201}}, json{{"cursor", "conformance-bogus"}}, json{{"cursor", 5}}}) {
+            auto rr = call(*s, "klog.read", p);
+            if (!rr.is_error(proto::ErrorCode::InvalidRequest)) wrong.push_back(p.dump() + " -> " + rr.describe());
+        }
+        expect("klog.params", wrong.empty(), "expected INVALID_REQUEST: " + join(wrong));
+        if (!valid_page(first, 2)) return add("klog.paging", Status::Skip, "first read failed");
+        // Two pages of two continue each other: together they are the start of one page of four (no line lost
+        // or repeated), unless the server reports `lost` lines in between.
+        auto second = call(*s, "klog.read", {{"cursor", first.resp.result["next_cursor"]}, {"limit", 2}});
+        auto both = call(*s, "klog.read", {{"limit", 4}});
+        auto texts = [](const Reply& r) {
+            std::vector<std::string> out;
+            if (r.ok() && r.resp.result.contains("items"))
+                for (const auto& e : r.resp.result["items"]) out.push_back(e.value("text", ""));
+            return out;
+        };
+        auto a = texts(first), b = texts(second), all = texts(both);
+        a.insert(a.end(), b.begin(), b.end());
+        all.resize(std::min(all.size(), a.size()));
+        const bool lost = second.ok() && second.resp.result.value("lost", 0) > 0;
+        expect("klog.paging", valid_page(second, 2) && (a == all || lost),
+               "pages [" + join(a) + "] differ from one read [" + join(all) + "]: " + second.describe(),
+               std::to_string(a.size()) + " lines over two pages");
+    }
+
+    // --revoke-self also removes the draft device (its own session may revoke it, PROTOCOL.md 4.2).
+    void revoke_draft(const std::optional<Credentials>& d) {
+        if (!o_.revoke_self || !d) return;
+        auto s = logged_in(*d);
+        auto r = s ? call(*s, "auth.devices.revoke", {{"device_id", d->device_id}}) : Reply{};
+        if (!r.ok()) add("files.revoke_draft_device", Status::Fail, "could not revoke " + d->device_id + ": " + r.describe());
+    }
+
     // ------------------------------------------------------------ ConsoleProvider (docs/PROVIDER.md)
 
     // NovaProvider, the SDK's reference ConsoleProvider, over this Bridge: the tri-state must follow the manifest
@@ -1435,6 +1666,7 @@ private:
     std::atomic<bool> idle_open_{false};  // the limits.idle_timeout connection is open
     json login_manifest_;
     long long session_ttl_ms_ = 0;
+    std::string draft_why_ = "second pairing did not run";
     std::vector<proto::Capability> caps_;
     std::vector<std::string> violations_, seq_violations_;
     std::set<std::string> retry_violations_;

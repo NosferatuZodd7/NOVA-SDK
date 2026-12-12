@@ -77,9 +77,9 @@ if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_F
   add_test(NAME conformance.detects_failure
            COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --code 000000
                    -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --pairing-code 123456)
-  # With these mock flags the capability-rejection, provider and revoke checks must run, not skip.
+  # With these mock flags the capability-rejection, provider, revoke and draft 1.2 files/klog checks must run, not skip.
   set_tests_properties(conformance.mock PROPERTIES TIMEOUT 180
-                       FAIL_REGULAR_EXPRESSION "SKIP (capabilities\\.|provider\\.|auth\\.revoke_self)")
+                       FAIL_REGULAR_EXPRESSION "SKIP (capabilities\\.|provider\\.|auth\\.revoke_self|files\\.|klog\\.)")
   set_tests_properties(conformance.detects_failure PROPERTIES TIMEOUT 60
                        PASS_REGULAR_EXPRESSION "FAIL pairing.complete")
 endif()

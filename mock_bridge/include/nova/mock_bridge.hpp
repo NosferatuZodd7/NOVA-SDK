@@ -28,7 +28,7 @@ struct MockBridgeConfig {
     std::string fixtures_dir;
     // Fixed 6-digit pairing code (handy for tests); random per pairing when empty.
     std::optional<std::string> pairing_code;
-    // Simulates the console user approving MANAGE_PLUGINS / ADMIN_OPERATIONS.
+    // Simulates the console user approving MANAGE_PLUGINS / ADMIN_OPERATIONS / READ_KERNEL_LOG (draft 1.2).
     bool approve_privileged_scopes = false;
     // Testing aid, off by default: report telemetry.metrics as unsupported and games.library as supported but
     // unavailable, so clients and nova-conformance can exercise CAPABILITY_UNSUPPORTED / CAPABILITY_UNAVAILABLE.

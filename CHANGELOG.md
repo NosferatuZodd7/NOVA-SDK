@@ -14,6 +14,34 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   New `NOTICE` file; every SDK source's SPDX identifier changed. Bundled
   nlohmann/json keeps its own MIT license.
 
+### Added (contract, draft 1.2: not released, needs hardware test)
+- Protocol v1.0 is still not frozen; this is an additive **draft** minor
+  (PROTOCOL.md §10). The wire `version` stays `"1.0"`; pairing (§4.2) is
+  unchanged.
+- Scopes `READ_FILES` (opt-in: in no default, granted to either kind only when
+  named, no approval) and `READ_KERNEL_LOG` (privileged like `ADMIN_OPERATIONS`:
+  a provider with no way to ask never grants it). New C++ helper
+  `opt_in_scopes()`; `privileged_scopes()` includes `READ_KERNEL_LOG`.
+- Methods `files.roots`, `files.list {root, path?, cursor?, limit≤200}`,
+  `files.stat {root, path?}` (capability `files.read`: metadata of
+  provider-chosen roots, read-only, never follows a symbolic link, no file
+  bytes) and `klog.read {cursor?, limit?}` (capability `klog.read`: a relay of
+  the activator's klog service with a bounded buffer; a tail whose
+  `next_cursor` is always present, `lost` counts dropped lines). Event
+  `files.roots_changed`. Schemas (`params`, `capability-manifest`) and
+  Appendix B rows. `nova::protocol::is_valid_files_path`.
+- Mock Bridge: fixtures `files.json` (a simulated tree with an unavailable root
+  and a symbolic link) and `klog.json`; `--approve-privileged` also grants
+  `READ_KERNEL_LOG`.
+- nova-conformance: check groups `files.*` (check order, opt-in grant, roots,
+  unknown and unavailable roots, params, path escapes, listing, paging, stat,
+  symbolic links never followed) and `klog.*` (check order, read or a typed
+  `CAPABILITY_UNAVAILABLE`, params, paging). They pair a second device that
+  asks for both scopes; `--code-file` waits for its new code, `--code-stdin`
+  asks twice, and `--revoke-self` revokes it too.
+- Not changed: NovaProvider still reports `files` and `klog` as unsupported
+  (PROVIDER.md §6.1); it maps them only after a hardware test.
+
 ### Changed (contract, v1 freeze candidate)
 - §4.2: a session may revoke its **own** device with `auth.devices.revoke`
   without `ADMIN_OPERATIONS` (another device still needs it), so "unpair"
