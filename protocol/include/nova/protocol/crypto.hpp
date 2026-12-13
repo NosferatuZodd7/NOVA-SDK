@@ -66,7 +66,8 @@ std::optional<Bytes> base64_decode(std::string_view s);
 bool constant_time_equal(std::string_view a, std::string_view b);
 
 // Cryptographically secure random bytes. The default uses getrandom() or
-// /dev/urandom on POSIX hosts; console ports install their own source.
+// /dev/urandom on POSIX hosts and BCryptGenRandom() on Windows; console ports
+// install their own source.
 using RandomSource = std::function<bool(void* out, std::size_t len)>;
 void set_random_source(RandomSource source);  // empty function restores the default
 bool random_bytes(void* out, std::size_t len);  // false if the source failed

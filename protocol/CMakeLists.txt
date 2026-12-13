@@ -14,6 +14,9 @@ target_include_directories(nova_protocol SYSTEM PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/third_party>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/nova/third_party>)
 target_compile_features(nova_protocol PUBLIC cxx_std_17)
+if(WIN32)
+  target_link_libraries(nova_protocol PUBLIC bcrypt)  # BCryptGenRandom, the default random source
+endif()
 set_target_properties(nova_protocol PROPERTIES
   EXPORT_NAME protocol
   POSITION_INDEPENDENT_CODE ON

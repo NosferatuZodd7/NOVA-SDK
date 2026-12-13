@@ -13,6 +13,16 @@
 #if defined(__linux__)
 #include <sys/random.h>
 #endif
+#elif defined(_WIN32)
+#include <climits>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <bcrypt.h>
 #endif
 
 namespace nova::protocol {
@@ -80,6 +90,13 @@ bool default_random(void* out, std::size_t len) {
     }
     ::close(fd);
     return true;
+#elif defined(_WIN32)
+    // Fails closed: a length one call cannot take, or any status but STATUS_SUCCESS, is a failure.
+    // On success BCryptGenRandom has filled all `len` bytes.
+    if (len > ULONG_MAX) return false;
+    NTSTATUS st = ::BCryptGenRandom(nullptr, static_cast<PUCHAR>(out), static_cast<ULONG>(len),
+                                    BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    return st == 0;
 #else
     (void)out; (void)len;
     return false;  // platform must call set_random_source()

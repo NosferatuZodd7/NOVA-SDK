@@ -100,6 +100,11 @@ TEST_CASE(random_source_hook) {
     try { (void)random_hex(4); } catch (const std::runtime_error&) { threw = true; }
     CHECK(threw);
     set_random_source(nullptr);
+#if defined(_WIN64)
+    // The Windows default (BCryptGenRandom) refuses a length one call cannot fill (the guard runs before any write).
+    unsigned char byte = 0;
+    CHECK(!random_bytes(&byte, std::size_t(0xffffffffu) + 1));
+#endif
     CHECK_EQ(generate_nonce().size(), 32u);
     CHECK(is_lower_hex(generate_device_secret(), 64));
     auto code = generate_pairing_code();
