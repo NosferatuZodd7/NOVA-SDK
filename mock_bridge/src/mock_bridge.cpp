@@ -211,6 +211,8 @@ struct MockBridge::Impl {
         ensure(notifications, "notifications");
         ensure(files, "roots");
         ensure(klog, "lines");
+        for (auto& l : klog["lines"])  // redaction v1 before a line is kept (PROTOCOL.md 10.2)
+            if (l.is_object() && l.contains("text") && l["text"].is_string()) l["text"] = proto::redact_log_line(l["text"].get<std::string>());
         if (!discovery.is_object()) discovery = json::object();
     }
 
@@ -349,7 +351,7 @@ struct MockBridge::Impl {
         json items = json::array();
         std::size_t i = from;
         for (; i < total && items.size() < limit; ++i) items.push_back(klog["lines"][i]);
-        return {{"items", items}, {"next_cursor", instance + "." + std::to_string(i)}, {"lost", 0}};
+        return {{"items", items}, {"next_cursor", instance + "." + std::to_string(i)}, {"lost", 0}, {"redaction", "v1"}};
     }
 
     // ---------------------------------------------------------------- timers

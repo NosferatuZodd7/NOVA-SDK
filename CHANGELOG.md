@@ -16,6 +16,13 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   withheld), and a test bounds their run time.
 
 ### Added (draft 1.2, not released, needs hardware test)
+- `klog.read` lines may be redacted (PROTOCOL.md §10.2): a provider that sends `redaction: "v1"` runs each line
+  through redaction v1 (§10.5) before it keeps it, a line over 1024 code points becomes `<withheld>`, and it keeps
+  at most 2000 lines, answers under 256 KiB and reconnects to the activator's service at most every 5 s.
+  `READ_KERNEL_LOG` stays privileged (the content is system-wide; the rule is a floor). NOVA-SDK:
+  `nova::protocol::redact_log_line`. Mock Bridge: lines redacted on load, one fixture line with a simulated
+  address, MAC and account. Conformance: `klog.redaction` (every line unchanged by the rule again; Skip for a
+  provider without `redaction`).
 - `discovery.probe {}` (PROTOCOL.md §10.5): a read-only snapshot of a fixed list of 14 keys (firmware, nine
   sysctl values, CPU and SoC temperature, whether a title runs and its id, never its name), for evidence per
   console and firmware. New opt-in scope `READ_DISCOVERY` (bit 13), capability `discovery.probe`, at most one

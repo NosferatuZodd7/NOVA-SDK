@@ -1504,6 +1504,19 @@ private:
         };
         expect("klog.read", valid_page(first, 2), "expected {items:[{ts,text}] (at most limit), next_cursor: string}, got " +
                                                       (first.ok() ? first.resp.result.dump().substr(0, 200) : first.describe()));
+        // Redaction v1 (PROTOCOL.md 10.2, 10.5): a provider that says so sends lines the rule leaves as they are.
+        auto page = call(*s, "klog.read", {{"limit", 200}});
+        if (!page.ok() || page.resp.result.value("redaction", "") != "v1") {
+            add("klog.redaction", Status::Skip, "the provider does not say it redacts lines (no redaction: \"v1\")");
+        } else {
+            std::vector<std::string> raw;
+            for (const auto& e : page.resp.result.value("items", json::array())) {
+                const std::string t = e.value("text", "");
+                if (t != "<withheld>" && proto::redact_evidence(t) != t) raw.push_back(t.substr(0, 60));
+            }
+            expect("klog.redaction", raw.empty(), "lines not redacted (v1): " + join(raw),
+                   std::to_string(page.resp.result["items"].size()) + " lines, all redacted (v1)");
+        }
         std::vector<std::string> wrong;
         for (const json& p : {json{{"limit", 0}}, json{{"limit", 201}}, json{{"cursor", "conformance-bogus"}}, json{{"cursor", 5}}}) {
             auto rr = call(*s, "klog.read", p);

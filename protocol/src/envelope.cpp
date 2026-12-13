@@ -253,6 +253,8 @@ std::optional<std::string> redact_evidence(std::string_view raw) {
     return s.substr(0, i);
 }
 
+std::string redact_log_line(std::string_view raw) { return redact_evidence(raw).value_or("<withheld>"); }
+
 bool is_valid_title_id(std::string_view id) {
     if (id.size() != 9) return false;
     for (std::size_t i = 0; i < 9; ++i)

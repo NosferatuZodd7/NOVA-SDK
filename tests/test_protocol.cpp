@@ -273,6 +273,9 @@ TEST_CASE(draft_1_2_discovery_probe) {
             CHECK(redact_evidence(big).has_value());
         }
     CHECK(!redact_evidence(std::string(64 * 1024, '1')).has_value());  // over the input limit: withheld at once
+    CHECK_EQ(redact_log_line("link up from 192.0.2.5"), "link up from <ipv4>");  // klog.read (PROTOCOL.md 10.2)
+    CHECK_EQ(redact_log_line(std::string(1025, 'x')), "<withheld>");
+    CHECK_EQ(redact_log_line("a\xff"), "<withheld>");
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
 }
 

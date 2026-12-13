@@ -408,6 +408,7 @@
       "limitations": [
         "draft 1.2: not released, needs hardware test",
         "relay of the activator's klog service; unavailable when that service is off",
+        "lines redacted (v1) before they are kept",
         "simulated lines (fixtures/klog.json)"
       ],
       "version": "1.2"

@@ -115,6 +115,9 @@ std::optional<std::string> notice_text(std::string_view client_name, std::string
 constexpr std::size_t kMaxEvidenceInput = 1024;
 constexpr std::size_t kMaxEvidenceLength = 256;
 std::optional<std::string> redact_evidence(std::string_view raw);
+// Draft 1.2 (PROTOCOL.md §10.2): a relayed kernel-log line under redaction v1; "<withheld>" where
+// redact_evidence() withholds it (not valid UTF-8, or over kMaxEvidenceInput code points).
+std::string redact_log_line(std::string_view raw);
 // Draft 1.2 (PROTOCOL.md §10.5): the keys of discovery.probe, in order, with their value type
 // ("string", "integer", "number" or "boolean"), and the only accepted form of "title.id".
 struct DiscoveryKey {

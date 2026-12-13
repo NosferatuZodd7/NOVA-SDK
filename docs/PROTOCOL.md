@@ -222,7 +222,7 @@ Default grant by `client_kind`:
 - `MANAGE_PLUGINS` and `ADMIN_OPERATIONS` are never granted by default; the user
   must approve them during pairing through the provider. A provider that has
   no way to ask never grants them. Draft 1.2: `READ_KERNEL_LOG` is privileged
-  in the same way (the kernel log is system-wide and unredacted).
+  in the same way (the kernel log is system-wide; redaction v1 is only a floor).
 - Draft 1.2: `READ_FILES`, `NOTIFY_CONSOLE` and `READ_DISCOVERY` are **opt-in**: in no
   default, granted to either kind only when `requested_scopes` names them,
   and need no approval.
@@ -632,7 +632,7 @@ data, 256 KiB per message).
 
 ### 10.2 Kernel log relay
 
-- `klog.read {cursor?, limit?}` → `{items: [{ts, text}], next_cursor, lost?}`.
+- `klog.read {cursor?, limit?}` → `{items: [{ts, text}], next_cursor, lost?, redaction?}`.
   The provider keeps a bounded buffer of recent kernel-log lines; NOVA fills it
   as a client of the activator's own klog service and never opens the kernel
   log device itself, so it takes no lines away from the user's tools. The
@@ -647,11 +647,21 @@ data, 256 KiB per message).
 - A cursor that is malformed, from an earlier run of the provider, or ahead of
   the newest line → `INVALID_REQUEST`; read again without one.
 - `ts` is when the provider received the line (ISO-8601 UTC). `text` is one
-  line without its line break, made valid UTF-8 and display-safe (§4.2), and
-  may be cut to a provider limit. The content is system-wide and **not
-  redacted**: other programs' output, paths and addresses. That is why the
-  scope is privileged; `diagnostics.getLogs` stays the redacted log of the
+  line without its line break, made valid UTF-8.
+  With `redaction: "v1"` the provider ran each line through redaction v1
+  (§10.5) **before keeping it**: display-safe, tags for accounts, addresses,
+  paths, long hex runs and serial-like words, at most 256 code points; a line
+  over 1024 code points is kept as `<withheld>`. Without `redaction` (a
+  provider from before this rule) the lines are only display-safe and may be
+  cut to a provider limit. Either way the content is system-wide (other
+  programs' output) and the rule is a floor, not a guarantee, so the scope
+  stays privileged; `diagnostics.getLogs` stays the redacted log of the
   provider itself.
+- Limits, for a provider that sends `redaction: "v1"`: it keeps at most 2000
+  lines (older ones are dropped and counted in `lost`), a reply stays under
+  256 KiB, and while the activator's service is off it tries to connect at
+  most once every 5 s. Reading never makes the provider open the kernel log
+  device, and it never writes to the service.
 - No event: a client polls.
 
 ### 10.3 Console notices
@@ -720,8 +730,10 @@ console**; a client never receives the raw value.
 
 - `discovery.probe {}` → `{redaction: "v1", items: [{key, status, value?}]}`.
   `items` holds every key of the table below exactly once, in this order,
-  and no other key. `status` is `ok` (the value is given), `missing` (this
-  console or firmware does not have it), `unavailable` (reading it failed
+  and no other key. `status` is `ok` (the value is given), `missing` (no
+  such value here: the key does not exist on this console or firmware, or the
+  provider has no source for it; the capability's `limitations` say which
+  sources it has), `unavailable` (reading it failed
   now) or `withheld` (the provider does not give it: over the input limit,
   not valid UTF-8, or a title id that does not match its pattern). `value`
   is present only with `ok`.
@@ -863,6 +875,6 @@ notifications (it drops the oldest first).
 | `files.roots` (draft 1.2) | `{roots: [{id, available, writable, free_bytes?}]}` (§10.1) |
 | `files.list` (draft 1.2) | page of Entry; Entry = `{name, type: dir\|file\|symlink\|other, size?, mtime?}` (§10.1) |
 | `files.stat` (draft 1.2) | one Entry |
-| `klog.read` (draft 1.2) | `{items: [{ts, text}], next_cursor: string, lost?}`: a tail, `next_cursor` always present (§10.2) |
+| `klog.read` (draft 1.2) | `{items: [{ts, text}], next_cursor: string, lost?, redaction?: "v1"}`: a tail, `next_cursor` always present (§10.2) |
 | `console.notify` (draft 1.2) | `{}` (§10.3) |
 | `discovery.probe` (draft 1.2) | `{redaction: "v1", items: [{key, status: ok\|missing\|unavailable\|withheld, value?}]}`: every key of §10.5 once, in order |
