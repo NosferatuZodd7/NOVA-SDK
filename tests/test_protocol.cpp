@@ -266,7 +266,8 @@ TEST_CASE(draft_1_2_discovery_probe) {
     }
     // Linear scanner (no regex engine): adversarial inputs of the maximum size stay fast.
     const auto t0 = std::chrono::steady_clock::now();
-    for (int k = 0; k < 200; ++k)
+    // 20 rounds: a backtracking engine takes seconds per input here; this has headroom under sanitizers.
+    for (int k = 0; k < 20; ++k)
         for (const char* piece : {"1.2:", ":a", "ab:", "a.", "a1", "0a-", " /"}) {
             std::string big;
             while (big.size() + std::strlen(piece) <= kMaxEvidenceInput) big += piece;
