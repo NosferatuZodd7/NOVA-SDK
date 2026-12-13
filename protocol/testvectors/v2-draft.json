@@ -1,0 +1,187 @@
+{
+ "name": "nova-v2-draft",
+ "status": "DRAFT FOR INDEPENDENT REVIEW. No runtime uses it yet; values may change.",
+ "spec": "docs/PROTOCOL_V2_DRAFT.md",
+ "generator": "protocol/testvectors/gen_v2_draft.py",
+ "conventions": [
+  "Every binary value is lowercase hex. Strings are UTF-8.",
+  "lp(x) = 4-byte big-endian length of x, then x. Transcripts are SHA-256 over the fields shown in the spec.",
+  "The private keys, the code bits and the device secret are fixed test inputs; real peers draw them from a secure random source."
+ ],
+ "rfc": {
+  "x25519_rfc7748_5_2": {
+   "scalar": "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
+   "u": "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
+   "output": "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552"
+  },
+  "x25519_rfc7748_6_1": {
+   "alice_private": "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+   "alice_public": "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+   "bob_private": "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+   "bob_public": "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+   "shared": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+  },
+  "chacha20_poly1305_rfc8439_2_8_2": {
+   "key": "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+   "nonce": "070000004041424344454647",
+   "aad": "50515253c0c1c2c3c4c5c6c7",
+   "plaintext": "4c616469657320616e642047656e746c656d656e206f662074686520636c617373206f66202739393a204966204920636f756c64206f6666657220796f75206f6e6c79206f6e652074697020666f7220746865206675747572652c2073756e73637265656e20776f756c642062652069742e",
+   "tag": "1ae10b594f09e26a7e902ecbd0600691"
+  },
+  "hkdf_sha256_rfc5869_a_1": {
+   "ikm": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+   "salt": "000102030405060708090a0b0c",
+   "info": "f0f1f2f3f4f5f6f7f8f9",
+   "prk": "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5",
+   "okm": "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+  }
+ },
+ "pairing": {
+  "pairing_id": "test-pairing-0001",
+  "client_name": "Living room TV",
+  "client_kind": "tv",
+  "requested_scopes": [
+   "READ_SYSTEM",
+   "READ_LIBRARY",
+   "READ_TELEMETRY"
+  ],
+  "client_private": "9faeabcd3b119397415f7fabe6d6000012991288833e6b8a67b1c6414e0cbb18",
+  "client_public": "69976da2cdbaa9d9fcf5a8b355b338a5bb6621976b2158df7e1a7f52b70ec469",
+  "server_private": "115fb39afeb0bebe500cafedc3361bfc30af72d2b2da7db044936cb6c41d2c2f",
+  "server_public": "b47ce6c119417f8614b67a3c02002625b8b9c171c3d5197422226c772aa66476",
+  "code_bits": "bec98645438c6cac",
+  "code": "QV4RCHA3HHPA",
+  "code_display": "QV4R-CHA3-HHPA",
+  "typed": [
+   {
+    "typed": "QV4R-CHA3-HHPA",
+    "canonical": "QV4RCHA3HHPA"
+   },
+   {
+    "typed": "qv4r-cha3-hhpa",
+    "canonical": "QV4RCHA3HHPA"
+   },
+   {
+    "typed": "o1iL-0000-zzzz",
+    "canonical": "01110000ZZZZ"
+   },
+   {
+    "typed": "QV4R CHA3 HHPA",
+    "canonical": "QV4RCHA3HHPA"
+   },
+   {
+    "typed": "QV4RCHA3HHP",
+    "canonical": null
+   },
+   {
+    "typed": "QV4RCHA3HHPA0",
+    "canonical": null
+   },
+   {
+    "typed": "QV4RCHA3HHPU",
+    "canonical": null
+   }
+  ],
+  "transcript": "4c82f566f5ac57219104e8f51acda36e1dcc362ddc54694ca85be46dd8b83f32",
+  "shared": "08d60d63750baa3876e1a0ed08c816a06c638a653a40afa11fd558fde202146c",
+  "k_c2s": "a14925f9564b7217aadce6b5bb836aaecdd7992337d97203eed645a8049b43e4",
+  "k_s2c": "8811e658610a661c46b8bd026639572d8dec660662070dec62bb79dbbd8f839f",
+  "client_proof": "420e165b4568ab3dea3497153d7ca05b0c50483729a383c4dc7c69a5058d300d",
+  "server_proof": "65a85c4227a098febb51b1a005d304e46db926174f298f16dd7bdb562bfb3698",
+  "credentials": "{\"device_id\":\"test-device-0001\",\"device_secret\":\"51fb2a69126b3e006085db27943c1dfffed93035c5e17b11388d21e58f3428bf\",\"granted_scopes\":[\"READ_SYSTEM\",\"READ_LIBRARY\",\"READ_TELEMETRY\"]}",
+  "sealed": "662ef4381a5cc3b0e8aab76136c790049a95958c56a63e00cafac21632f6859836cbed4342ff696784be5e672d22d80c77f5c3b4cc2921dbc0aa644f8bc67afa1541b4d3691bae3af36baec218a0da83a6eeea6a9e841079b0e7d040766dbff602782a7151e27889e77400b386de1d270a93c7a5b6fd7dea433e73665330824a5688ea1836aaadbe633e01691f7bc96e39c3c1701600613b69ca98bd15e853e50e6ab274366f7464fd6f3122d41ae6fed0a2b5ba2970f6e03d22fb12a63c768245625eef",
+  "wrong_code": "QV4RCHA3HHP0",
+  "wrong_code_client_proof": "53bfeab064bc6528d50994c5ed4f9b282a8f8a5dde7f2fa1489a33eda267d076"
+ },
+ "low_order_peer_keys": [
+  {
+   "peer_public": "0000000000000000000000000000000000000000000000000000000000000000",
+   "x25519": "0000000000000000000000000000000000000000000000000000000000000000",
+   "accepted": false
+  },
+  {
+   "peer_public": "0100000000000000000000000000000000000000000000000000000000000000",
+   "x25519": "0000000000000000000000000000000000000000000000000000000000000000",
+   "accepted": false
+  }
+ ],
+ "login": {
+  "device_id": "test-device-0001",
+  "device_secret": "51fb2a69126b3e006085db27943c1dfffed93035c5e17b11388d21e58f3428bf",
+  "client_private": "d26e8cc4b6662484b36ae1d8975e126840d8d953dc9fe6db746eacaae805f67f",
+  "client_public": "5a54ddce93a88a52b65a5200a188f42e66698cbf9c90de6677e3d38f52dc8728",
+  "server_private": "ed941ef9e221c557c7e5abc1575699bc15beec85e3442c098d1e24c7332007c6",
+  "server_public": "e5cc2e2f24e88f5acb162c8fb807db42933ed05cbe22c1608f874e0f9d4d6564",
+  "transcript": "719b7cfbee24dc4ec992c8cae7ba1a04257eabdd90a63c843ebfcc2e63473325",
+  "shared": "7cf2d445ffc35f855c6a7db621f52db7ab7629cedb041574fb700217f6693b72",
+  "k_c2s": "5d85c59662aa11428080ba89c9d71c0fae670faf4cacfcf9847973196ef93b19",
+  "k_s2c": "f3521b8997e174c2e7f3b4bab86f9b9941ebc74a32c20bc70c433ac74dbcf912",
+  "k_confirm": "dc3a06c25dd4bf3fdf61228489a2ab0112251733d983af07d1da7061f2ef3749",
+  "server_proof": "eea5741bc9258b4c908d489ccb4c39d8a776deab6191241fb74c157c0c5556ca",
+  "client_proof": "74cf26592a20ac3d02314aec3165f4edbaa11888348ee848e9ecf516176473cc"
+ },
+ "records": [
+  {
+   "direction": "s2c",
+   "counter": 0,
+   "plaintext": "{\"id\":null,\"result\":{\"session_expires_in_ms\":3600000,\"granted_scopes\":[\"READ_SYSTEM\",\"READ_LIBRARY\",\"READ_TELEMETRY\"]}}",
+   "message": "0000000000000000680bbddb1cda79a20bfdd377817b68d689dd9e7c30d24bc225248e17bc8443bb1683e8c03f25d3490b384e1a5430b942ec4ac9ef75fb35f5e3087f8417c2ba9042956cae418ee58947ba7ec3ddd56b0d3b543472442ae4e7c1a163bcb71ed7620fd9db28f028157a0f77213be6e326407f2d25d8f56e13ffe29a43b4b4dac8659a30e6af9e1164"
+  },
+  {
+   "direction": "c2s",
+   "counter": 0,
+   "plaintext": "{\"id\":1,\"method\":\"system.getInfo\",\"params\":{}}",
+   "message": "0000000000000000d74f64e5b1ba56946f30e2a267a317cc3446a5999006e45c32b9e1979bf0ca9e2cf3009933263a69245a06bcb782257505b455dc8e2118cf48f72b1976e4"
+  },
+  {
+   "direction": "s2c",
+   "counter": 1,
+   "plaintext": "{\"id\":1,\"result\":{\"bridge_version\":\"0.0.0-test\"}}",
+   "message": "0000000000000001c64945a1364ba4ee909d9db5cd3a247ee85164c7cc497cd289a3c4ec5c1ca440acf107c0468a88b70623ec04ab1bedead88e811c68aaa3e7e63d913c4abba0327d"
+  },
+  {
+   "direction": "c2s",
+   "counter": 1,
+   "plaintext": "{\"id\":2,\"method\":\"system.getHealth\",\"params\":{}}",
+   "message": "0000000000000001792f41952a8ed85b0aa06f9e622e10565436b0ef0dab89cbc9efe3b7b563cf6b0e0a9c16d8d1ebae5893df51a40ed1877866f132e0ff9126c89ef85a7fe02f13"
+  }
+ ],
+ "rejected_records": [
+  {
+   "name": "replayed",
+   "key": "k_c2s",
+   "expected_counter": 1,
+   "message": "0000000000000000d74f64e5b1ba56946f30e2a267a317cc3446a5999006e45c32b9e1979bf0ca9e2cf3009933263a69245a06bcb782257505b455dc8e2118cf48f72b1976e4"
+  },
+  {
+   "name": "counter changed",
+   "key": "k_c2s",
+   "expected_counter": 0,
+   "message": "0000000000000001d74f64e5b1ba56946f30e2a267a317cc3446a5999006e45c32b9e1979bf0ca9e2cf3009933263a69245a06bcb782257505b455dc8e2118cf48f72b1976e4"
+  },
+  {
+   "name": "ciphertext bit",
+   "key": "k_c2s",
+   "expected_counter": 0,
+   "message": "0000000000000000d64f64e5b1ba56946f30e2a267a317cc3446a5999006e45c32b9e1979bf0ca9e2cf3009933263a69245a06bcb782257505b455dc8e2118cf48f72b1976e4"
+  },
+  {
+   "name": "tag bit",
+   "key": "k_c2s",
+   "expected_counter": 0,
+   "message": "0000000000000000d74f64e5b1ba56946f30e2a267a317cc3446a5999006e45c32b9e1979bf0ca9e2cf3009933263a69245a06bcb782257505b455dc8e2118cf48f72b1976e5"
+  },
+  {
+   "name": "other direction's key",
+   "key": "k_s2c",
+   "expected_counter": 0,
+   "message": "0000000000000000d74f64e5b1ba56946f30e2a267a317cc3446a5999006e45c32b9e1979bf0ca9e2cf3009933263a69245a06bcb782257505b455dc8e2118cf48f72b1976e4"
+  },
+  {
+   "name": "truncated",
+   "key": "k_c2s",
+   "expected_counter": 0,
+   "message": "0000000000000000d74f64e5b1ba56946f30e2a267a317"
+  }
+ ]
+}

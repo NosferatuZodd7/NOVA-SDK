@@ -15,6 +15,17 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   `redact-v1.json` keeps its 29 cases and adds 9 adversarial ones (8 of 1024 code points, one of 64 KiB that is
   withheld), and a test bounds their run time.
 
+### Added (protocol v2 draft, for independent review, no runtime yet)
+- `docs/PROTOCOL_V2_DRAFT.md`: channel encryption for a next major version. X25519 + HKDF-SHA256 + ChaCha20-Poly1305;
+  pairing with a one-time 60-bit code (12 symbols) that proves the user's approval and cannot be searched offline
+  from a recording, login with ephemeral keys mixed with `device_secret` (forward secrecy, mutual proofs), and
+  encrypted, ordered records for every message after login (fixes L1 and L2 of v1; L3 to L6 unchanged). Open
+  questions listed for reviewers (PAKE with 6 digits instead, sealed scopes, secrets at rest, downgrade, rekeying).
+  No SDK, mock or runtime code implements it. Test vectors `protocol/testvectors/v2-draft.json` from the
+  standard-library reference `gen_v2_draft.py`; `--check` (ctest `protocol.testvectors_v2`, CI) checks the
+  RFC 7748, 8439 and 5869 vectors, that the file is bit-exact, and every X25519, HKDF and AEAD result against the
+  `cryptography` package when it is installed.
+
 ### Added (draft 1.2, not released, needs hardware test)
 - `klog.read` lines may be redacted (PROTOCOL.md §10.2): a provider that sends `redaction: "v1"` runs each line
   through redaction v1 (§10.5) before it keeps it, a line over 1024 code points becomes `<withheld>`, and it keeps

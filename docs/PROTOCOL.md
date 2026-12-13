@@ -409,6 +409,9 @@ Default grant by `client_kind`:
   (§4.2, L4).
 - TLS (or an authenticated key exchange for pairing) is deferred to a later
   protocol version. It is not part of v1.
+  [PROTOCOL_V2_DRAFT.md](PROTOCOL_V2_DRAFT.md) is a draft of that version
+  (encrypted records, and pairing without the offline search of L1), for
+  independent review; no runtime implements it.
 
 ### 4.5 Implementation requirements (security)
 - **Randomness fails closed.** Every `server_nonce`, `client_nonce`, pairing
@@ -569,6 +572,10 @@ What every 1.x receiver tolerates, so that minors stay additive:
 - unknown capability ids and event names: ignored; a pattern such as `*` may
   deliver events the client does not know;
 - unknown error codes: handled by `retryable` (§3).
+
+A next major version is drafted, for independent review only and with no
+runtime, in [PROTOCOL_V2_DRAFT.md](PROTOCOL_V2_DRAFT.md); a 1.x receiver never
+sees it unless it asks for it (`protocol_versions`).
 
 ## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval, discovery probe
 

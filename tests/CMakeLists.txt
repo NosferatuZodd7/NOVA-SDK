@@ -27,6 +27,9 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME protocol.testvectors_redact
            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/protocol/testvectors/verify_redact.py
                    ${PROJECT_SOURCE_DIR}/protocol/testvectors/redact-v1.json)
+  # Protocol v2 draft (for review, no runtime): RFC vectors, bit-exact v2-draft.json, cross-check if available.
+  add_test(NAME protocol.testvectors_v2
+           COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/protocol/testvectors/gen_v2_draft.py --check)
 endif()
 
 if(TARGET nova_mock_bridge)
