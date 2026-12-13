@@ -25,9 +25,15 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   test, including the TCP integration tests and nova-conformance against the
   mock Bridge (the JSON Schema contract check runs in the MSVC job only; MSYS2
   has no jsonschema package, so the MinGW job reports it skipped).
-- `close()` from another thread now ends a pending `receive()` of the TCP
-  transport within about 100 ms on every platform (waits are split into short
-  slices), instead of relying on `shutdown()` to wake the wait.
+
+### Changed (TCP transport, every platform)
+- A behaviour change beyond the Windows port: `WebSocketTransport::receive()`
+  now waits in slices of at most 100 ms and checks for a close between them,
+  so `close()` from another thread ends a pending `receive()` within about
+  100 ms on Linux, macOS and Windows alike, instead of relying on `shutdown()`
+  to wake the wait (not confirmed on Windows). Timeouts and results are
+  otherwise unchanged; an idle `receive()` now wakes up to ten times a
+  second. New test `close_unblocks_a_pending_receive`.
 
 ### Not done
 - Next improvement: on Windows, protect the stored NOVA credentials with DPAPI
