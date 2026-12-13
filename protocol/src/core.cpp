@@ -96,7 +96,7 @@ namespace {
 constexpr std::array<std::string_view, kScopeCount> kScopeNames = {
     "READ_SYSTEM", "READ_LIBRARY", "READ_TELEMETRY", "READ_DIAGNOSTICS", "MEDIA_STREAM",
     "MEDIA_EXPORT", "MANAGE_PLUGINS", "MANAGE_PROFILES", "MANAGE_JOBS", "ADMIN_OPERATIONS",
-    "READ_FILES", "READ_KERNEL_LOG"};
+    "READ_FILES", "READ_KERNEL_LOG", "NOTIFY_CONSOLE"};
 }
 
 std::string_view to_string(Scope s) { return kScopeNames[std::size_t(s)]; }
@@ -141,7 +141,7 @@ ScopeSet default_scopes(ClientKind kind) {
 
 ScopeSet privileged_scopes() { return ScopeSet{Scope::ManagePlugins, Scope::AdminOperations, Scope::ReadKernelLog}; }
 
-ScopeSet opt_in_scopes() { return ScopeSet{Scope::ReadFiles}; }
+ScopeSet opt_in_scopes() { return ScopeSet{Scope::ReadFiles, Scope::NotifyConsole}; }
 
 // ---------------------------------------------------------------- time
 
@@ -341,6 +341,7 @@ const std::vector<MethodInfo>& all_methods() {
         {"files.list", S::ReadFiles, "files.read", false, false},
         {"files.stat", S::ReadFiles, "files.read", false, false},
         {"klog.read", S::ReadKernelLog, "klog.read", false, false},
+        {"console.notify", S::NotifyConsole, "console.notify", false, false},
     };
     return methods;
 }

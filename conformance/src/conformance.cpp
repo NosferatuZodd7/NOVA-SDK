@@ -287,6 +287,7 @@ public:
         // Draft 1.2: a second device with the opt-in and privileged scopes, paired before pairing_slot() starts
         // pairings whose codes are never used.
         auto draft = creds ? pair_draft_device() : std::nullopt;
+        if (creds) approval_grant_check(draft);
         pairing_slot();
         std::unique_ptr<Session> s;
         if (creds) {
@@ -297,6 +298,7 @@ public:
                 jobs_and_events(*s, *creds);
                 files_checks(*s, draft);
                 klog_checks(*s, draft);
+                notify_checks(*s, draft);
             }
             revoke_draft(draft);
         } else {
@@ -305,7 +307,8 @@ public:
                                    "mac.tampered", "mac.not_last", "login.pipelined_signed", "login.check_order",
                                    "seq.replay", "seq.non_increasing", "capabilities.manifest", "scope.denied",
                                    "jobs.lifecycle", "events.subscribe", "events.subscribe_result",
-                                   "events.subscription_limit", "files.check_order", "klog.check_order"})
+                                   "events.subscription_limit", "files.check_order", "klog.check_order",
+                                   "notify.check_order"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
         provider_checks(creds);
@@ -1314,10 +1317,12 @@ private:
         auto requested = proto::default_scopes(proto::ClientKind::Desktop);
         requested.add(proto::Scope::ReadFiles);
         requested.add(proto::Scope::ReadKernelLog);
+        requested.add(proto::Scope::NotifyConsole);
         const std::string cn = proto::generate_nonce();
         auto r = call(*s, "auth.pair.begin", {{"client_name", "nova-conformance-draft"}, {"client_kind", "desktop"},
                                               {"requested_scopes", requested.to_strings()}, {"client_nonce", cn}});
         const std::string pid = r.ok() && r.resp.result.is_object() ? r.resp.result.value("pairing_id", "") : "";
+        approval_checks(r);
         auto code = pid.empty() || !o_.get_pairing_code ? std::nullopt : o_.get_pairing_code();
         if (!code) return draft_why_ = "second pairing: " + (pid.empty() ? r.describe() : "no pairing code"), std::nullopt;
         r = call(*s, "auth.pair.complete", {{"pairing_id", pid}, {"proof", proto::pairing_proof(*code, pid, cn)}});
@@ -1351,7 +1356,7 @@ private:
                                            const std::string& not_granted) {
         std::string why = !d ? draft_why_ : !d->granted.has(scope) ? not_granted : "";
         std::unique_ptr<Session> s = why.empty() ? logged_in(*d, &why) : nullptr;
-        if (!s) add(id, d && !d->granted.has(scope) && scope == proto::Scope::ReadFiles ? Status::Fail : Status::Skip, why);
+        if (!s) add(id, d && !d->granted.has(scope) && proto::opt_in_scopes().has(scope) ? Status::Fail : Status::Skip, why);
         return s;
     }
 
@@ -1521,6 +1526,53 @@ private:
                std::to_string(a.size()) + " lines over two pages");
     }
 
+    // ------------------------------------------------------------ draft 1.2: console notices (PROTOCOL.md 10.3)
+    // A notice from the draft device (NOTIFY_CONSOLE is opt-in) shows one toast on a console; --limits sends a
+    // few more until the per-device limit answers.
+
+    void notify_checks(Session& main, const std::optional<Credentials>& d) {
+        if (!check_order(main, "notify.check_order", "console.notify", {{"console.notify", {{"text", 7}}}}))
+            return add("notify.granted", Status::Skip, "capability console.notify not supported");
+        auto s = draft_session(d, proto::Scope::NotifyConsole, "notify.granted", "NOTIFY_CONSOLE was requested by name but not granted");
+        if (!s) return;
+        add("notify.granted", Status::Pass, "NOTIFY_CONSOLE granted when requested by name");
+        std::vector<std::string> wrong;
+        for (const json& p : {json::object(), json{{"text", ""}}, json{{"text", 7}}, json{{"text", std::string(proto::kMaxNoticeLength + 1, 'x')}},
+                              json{{"text", "\x07\n\xe2\x80\xae  "}}}) {
+            auto rr = call(*s, "console.notify", p);
+            if (!rr.is_error(proto::ErrorCode::InvalidRequest)) wrong.push_back(p.dump() + " -> " + rr.describe());
+        }
+        expect("notify.params", wrong.empty(), "expected INVALID_REQUEST: " + join(wrong));
+        auto r = call(*s, "console.notify", {{"text", "nova-conformance test notice"}});
+        if (r.is_error(proto::ErrorCode::CapabilityUnavailable))
+            return add("notify.send", Status::Pass, "CAPABILITY_UNAVAILABLE (no screen now); rate limit not checked");
+        expect("notify.send", r.ok() && r.resp.result.is_object() && r.resp.result.empty(),
+               "expected {}, got " + (r.ok() ? r.resp.result.dump() : r.describe()), "one notice shown on the console");
+        if (!o_.limits) return;
+        // At most 3 per device in 30 s (PROTOCOL.md 10.3): one was sent, the 4th within the window is refused.
+        Reply last;
+        for (int i = 0; i < 4 && !last.is_error(proto::ErrorCode::RateLimited); ++i)
+            last = call(*s, "console.notify", {{"text", "nova-conformance rate check"}});
+        expect("notify.rate_limit", last.rate_limited_with_retry_after(), "expected RATE_LIMITED with retry_after_ms, got " + last.describe());
+    }
+
+    // PROTOCOL.md 10.4: auth.pair.begin may say where the code is; "screen" means entering it approves the
+    // privileged scopes requested (the draft device asks for READ_KERNEL_LOG).
+    void approval_checks(const Reply& begin) {
+        const json shown = begin.ok() && begin.resp.result.is_object() ? begin.resp.result.value("code_shown_on", json()) : json();
+        draft_code_shown_on_ = shown.is_string() ? shown.get<std::string>() : "output";
+        if (shown.is_null()) return add("approval.code_shown_on", Status::Skip, "auth.pair.begin does not say (1.0: the output channel)");
+        expect("approval.code_shown_on", shown == "output" || shown == "screen", "expected \"output\" or \"screen\", got " + shown.dump(),
+               "code shown on " + draft_code_shown_on_ + " for a request with a privileged scope");
+    }
+
+    void approval_grant_check(const std::optional<Credentials>& d) {
+        if (draft_code_shown_on_ != "screen" || !d)
+            return add("approval.screen_grants", Status::Skip, "no pairing with the code on the screen");
+        expect("approval.screen_grants", d->granted.has(proto::Scope::ReadKernelLog),
+               "the code was entered from the screen but READ_KERNEL_LOG was not granted", "READ_KERNEL_LOG granted by the on-screen code");
+    }
+
     // --revoke-self also removes the draft device (its own session may revoke it, PROTOCOL.md 4.2).
     void revoke_draft(const std::optional<Credentials>& d) {
         if (!o_.revoke_self || !d) return;
@@ -1667,6 +1719,7 @@ private:
     json login_manifest_;
     long long session_ttl_ms_ = 0;
     std::string draft_why_ = "second pairing did not run";
+    std::string draft_code_shown_on_ = "output";
     std::vector<proto::Capability> caps_;
     std::vector<std::string> violations_, seq_violations_;
     std::set<std::string> retry_violations_;

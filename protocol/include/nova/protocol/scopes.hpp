@@ -24,8 +24,9 @@ enum class Scope : std::uint8_t {
     // Draft 1.2 (PROTOCOL.md §10; not released, needs hardware test).
     ReadFiles = 10,      // opt-in: granted only when requested by name, never by default
     ReadKernelLog = 11,  // privileged: needs the user's approval through the provider
+    NotifyConsole = 12,  // opt-in, like ReadFiles (§10.3)
 };
-constexpr int kScopeCount = 12;
+constexpr int kScopeCount = 13;
 
 std::string_view to_string(Scope s);
 std::optional<Scope> scope_from_string(std::string_view s);
@@ -62,7 +63,8 @@ std::optional<ClientKind> client_kind_from_string(std::string_view s);
 ScopeSet default_scopes(ClientKind kind);
 // Scopes that are never granted by default and need console approval.
 ScopeSet privileged_scopes();
-// Draft 1.2: scopes that need no approval but are granted only when requested by name, to any
+// Draft 1.2: scopes that need no approval but are granted only when requested by name (READ_FILES,
+// NOTIFY_CONSOLE), to any
 // client kind (they are in no default and no kind's ceiling excludes them).
 ScopeSet opt_in_scopes();
 

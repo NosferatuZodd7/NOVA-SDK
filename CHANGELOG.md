@@ -8,6 +8,30 @@ All notable changes to this project are documented here. The format follows
 
 The contract text changed (PROTOCOL.md), hence the version bump.
 
+### Added (draft 1.2, not released, needs hardware test)
+- `console.notify {text}` (PROTOCOL.md §10.3): a plain on-screen notice for an
+  app's own events, capability `console.notify`, new opt-in scope
+  `NOTIFY_CONSOLE` (bit 12; in no default, granted only when named, no
+  approval). The console shows `NOVA (<client_name>): <text>` with both parts
+  display-safe; `text` is 1..120 code points; at most 3 notices per device in
+  30 s (`RATE_LIMITED` with `retry_after_ms`). `nova::protocol::notice_text`,
+  test vectors `protocol/testvectors/notice-v1.json` with an independent
+  Python check (`verify_notice.py`, ctest `protocol.testvectors_notice`),
+  params schema, mock Bridge handler (prints `SIMULATED SCREEN: ...`) and
+  fixture capability. NovaProvider still maps `notify` to unsupported.
+- Approval by an on-screen code (PROTOCOL.md §10.4): when a pairing requests a
+  privileged scope, a provider with a screen shows the code there only, says
+  so with the optional `auth.pair.begin` member `code_shown_on: "screen"`,
+  and a correct proof approves the privileged scopes requested. Client:
+  `PairingTicket::code_shown_on`. Mock Bridge: `--screen-approval`
+  (`MockBridgeConfig::screen_approval`, `on_screen_code`).
+- nova-conformance: the draft device also requests `NOTIFY_CONSOLE`; new
+  checks `notify.check_order`, `notify.granted`, `notify.params`,
+  `notify.send` (shows one notice on a console), `notify.rate_limit` (with
+  `--limits`), `approval.code_shown_on`, `approval.screen_grants`. New ctest
+  `conformance.mock_screen_approval`. Host and mock only: **build verified
+  and host tests only**.
+
 ### Added (Windows)
 - Client TCP transport on Windows (Winsock 2, system library `ws2_32`): the
   POSIX code path with the Winsock calls swapped in (non-blocking connect

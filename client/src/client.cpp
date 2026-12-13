@@ -602,6 +602,7 @@ Future<PairingTicket> Client::pair_begin(const std::string& client_name, ClientK
             PairingTicket t;
             t.pairing_id = r->at("pairing_id").get<std::string>();
             t.expires_in_ms = r->at("expires_in_ms").get<std::uint32_t>();
+            t.code_shown_on = r->value("code_shown_on", std::string("output"));
             t.client_nonce = nonce;
             p->set_value(std::move(t));
         } catch (const std::exception&) {

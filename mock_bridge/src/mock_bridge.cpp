@@ -101,6 +101,7 @@ struct MockBridge::Impl {
     struct Device {
         std::string id, secret, name, kind, paired_at;
         ScopeSet scopes;
+        std::deque<Clock::time_point> notices;  // console.notify times in the last 30 s (draft 1.2)
     };
     struct Conn {
         Peer peer;
@@ -263,6 +264,25 @@ struct MockBridge::Impl {
         for (const auto& n : names) items.push_back(files_entry(root, n));
         return make_page(items, off, lim);
     }
+    // console.notify (draft 1.2, PROTOCOL.md 10.3): params, then at most 3 notices per device in 30 s.
+    json console_notify(const Conn& c, const proto::Request& req) {
+        const std::string text = param_str(req, "text", proto::kMaxNoticeLength);
+        auto d = devices.find(c.device_id);
+        if (d == devices.end()) throw Fail(ErrorCode::Unauthenticated, "device no longer paired");
+        auto shown = proto::notice_text(d->second.name, text);
+        if (!shown) throw Fail(ErrorCode::InvalidRequest, "text has nothing displayable");
+        auto& times = d->second.notices;
+        while (!times.empty() && Clock::now() - times.front() >= std::chrono::seconds(30)) times.pop_front();
+        if (cfg.rate_limits && times.size() >= 3) {
+            auto left = std::chrono::duration_cast<std::chrono::milliseconds>(times.front() + std::chrono::seconds(30) - Clock::now());
+            throw Fail(ErrorCode::RateLimited, "too many notices from this device", {{"retry_after_ms", std::max<long long>(1, left.count())}});
+        }
+        times.push_back(Clock::now());
+        if (cfg.on_notice) cfg.on_notice(*shown);
+        log("notice shown for device " + c.device_id);
+        return json::object();
+    }
+
     // klog.read: cursor "<instance>.<seq>"; next_cursor is always present (a tail, not a page).
     json klog_read(const proto::Request& req) const {
         std::size_t limit = 50, from = 0;
@@ -698,6 +718,7 @@ struct MockBridge::Impl {
             return files_entry(files_root(id), path);
         }
         if (m == "klog.read") return klog_read(req);
+        if (m == "console.notify") return console_notify(c, req);
         if (m == "jobs.list") {
             json out = json::array();
             for (const auto& [id, r] : jobs) out.push_back(job_view(r, c));
@@ -742,6 +763,10 @@ struct MockBridge::Impl {
         // Draft 1.2: opt-in scopes (READ_FILES) are granted when named, whatever the kind.
         ScopeSet approvable = proto::default_scopes(*kind).unite(proto::opt_in_scopes());
         if (cfg.approve_privileged_scopes) approvable = approvable.unite(proto::privileged_scopes());
+        // Draft 1.2 (PROTOCOL.md 10.4): a privileged request shows the code on the (simulated) screen only, and
+        // entering that code is the approval.
+        const bool on_screen = cfg.screen_approval && !requested.intersect(proto::privileged_scopes()).empty();
+        if (on_screen) approvable = approvable.unite(proto::privileged_scopes());
         Pairing p;
         p.id = "pair-" + proto::random_hex(8);
         p.conn = cid;
@@ -752,10 +777,11 @@ struct MockBridge::Impl {
         p.scopes = requested.intersect(approvable);
         p.expires = Clock::now() + cfg.pairing_ttl;
         // PROTOCOL.md 4.2: control and bidi characters are removed before display or logging.
-        if (cfg.on_pairing_code) cfg.on_pairing_code(p.code, name);
-        log("pairing started for client '" + name + "' (" + p.kind + ")");
+        if (on_screen && cfg.on_screen_code) cfg.on_screen_code(p.code, name, requested.intersect(proto::privileged_scopes()).to_strings());
+        else if (cfg.on_pairing_code) cfg.on_pairing_code(p.code, name);
+        log("pairing started for client '" + name + "' (" + p.kind + ")" + (on_screen ? ", code on the screen" : ""));
         pairing = p;
-        return {{"pairing_id", p.id}, {"expires_in_ms", cfg.pairing_ttl.count()}};
+        return {{"pairing_id", p.id}, {"expires_in_ms", cfg.pairing_ttl.count()}, {"code_shown_on", on_screen ? "screen" : "output"}};
     }
 
     // Failed auth.login and auth.pair.complete proofs share one limit per remote address (PROTOCOL.md §4).
@@ -783,7 +809,7 @@ struct MockBridge::Impl {
             throw Fail(ErrorCode::Unauthenticated, "wrong pairing code");
         }
         Device d{"dev-" + proto::random_hex(8), proto::generate_device_secret(), pairing->client_name, pairing->kind,
-                 proto::now_timestamp(), pairing->scopes};
+                 proto::now_timestamp(), pairing->scopes, {}};
         end_pairing(cid, c);
         devices[d.id] = d;
         log("device paired: " + d.id);
@@ -1029,7 +1055,7 @@ void MockBridge::stop() {
 DeviceCredentials MockBridge::add_device(const std::string& client_name, ClientKind kind, ScopeSet scopes) {
     std::lock_guard<std::mutex> lock(impl_->mu);
     Impl::Device d{"dev-" + proto::random_hex(8), proto::generate_device_secret(), client_name,
-                   std::string(proto::to_string(kind)), proto::now_timestamp(), scopes};
+                   std::string(proto::to_string(kind)), proto::now_timestamp(), scopes, {}};
     impl_->devices[d.id] = d;
     return {d.id, d.secret};
 }

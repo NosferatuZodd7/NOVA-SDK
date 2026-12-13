@@ -67,6 +67,7 @@ def main() -> int:
         ("params", {"method": "files.list", "params": {"root": "usb0", "path": "a/../b"}}),
         ("params", {"method": "files.stat", "params": {"path": "a"}}),
         ("params", {"method": "klog.read", "params": {"limit": 0}}),
+        ("params", {"method": "console.notify", "params": {"text": "x" * 121}}),
         ("capability-manifest", {"capabilities": [{"id": "x", "supported": False, "available": True,
                                  "permission_required": "READ_EVERYTHING", "granted": False, "provider": "p",
                                  "platforms": [], "limitations": [], "version": "1.0"}]}),

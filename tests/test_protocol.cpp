@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Envelope codec round trips, strict validation, limits, enums and tables.
+#include <fstream>
+
 #include "nova/protocol/envelope.hpp"
 #include "nova/protocol/methods.hpp"
 #include "nova/protocol/scopes.hpp"
@@ -205,7 +207,7 @@ TEST_CASE(draft_1_2_scopes_and_paths) {
         CHECK(!default_scopes(kind).has(Scope::ReadFiles));
         CHECK(!default_scopes(kind).has(Scope::ReadKernelLog));
     }
-    CHECK(opt_in_scopes() == ScopeSet{Scope::ReadFiles});
+    CHECK(opt_in_scopes() == (ScopeSet{Scope::ReadFiles, Scope::NotifyConsole}));
     CHECK(privileged_scopes().has(Scope::ReadKernelLog) && !privileged_scopes().has(Scope::ReadFiles));
     CHECK(ScopeSet::from_strings({"READ_FILES", "READ_KERNEL_LOG"})->bits() == ((1u << 10) | (1u << 11)));
     CHECK(*find_method("klog.read")->scope == Scope::ReadKernelLog);
@@ -215,6 +217,23 @@ TEST_CASE(draft_1_2_scopes_and_paths) {
         CHECK(!is_valid_files_path(bad));
     CHECK(!is_valid_files_path(std::string(256, 'x')));
     CHECK(is_valid_files_path(std::string(255, 'x')));
+}
+
+// Draft 1.2 (PROTOCOL.md 10.3): NOTIFY_CONSOLE is opt-in; the shown text follows protocol/testvectors/notice-v1.json.
+TEST_CASE(draft_1_2_console_notify) {
+    for (auto kind : {ClientKind::Tv, ClientKind::Desktop}) CHECK(!default_scopes(kind).has(Scope::NotifyConsole));
+    CHECK(opt_in_scopes().has(Scope::NotifyConsole) && !privileged_scopes().has(Scope::NotifyConsole));
+    CHECK(ScopeSet::from_strings({"NOTIFY_CONSOLE"})->bits() == (1u << 12));
+    CHECK(*find_method("console.notify")->scope == Scope::NotifyConsole);
+    CHECK_EQ(find_method("console.notify")->capability, "console.notify");
+    std::ifstream in(std::string(NOVA_TESTVECTORS_DIR) + "/notice-v1.json");
+    json v = json::parse(in, nullptr, false);
+    CHECK(v.is_object() && v["max_text_code_points"] == kMaxNoticeLength && !v["cases"].empty());
+    for (const auto& c : v["cases"]) {
+        auto got = notice_text(c["client_name"].get<std::string>(), c["text"].get<std::string>());
+        if (c["shown"].is_null()) CHECK(!got.has_value());
+        else CHECK(got && *got == c["shown"].get<std::string>());
+    }
 }
 
 TEST_CASE(capability_and_job_json) {

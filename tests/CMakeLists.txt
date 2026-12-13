@@ -8,6 +8,7 @@ endfunction()
 nova_add_test(test_crypto nova::protocol)
 nova_add_test(test_protocol nova::protocol)
 nova_add_test(test_websocket nova::protocol)
+target_compile_definitions(test_protocol PRIVATE NOVA_TESTVECTORS_DIR="${PROJECT_SOURCE_DIR}/protocol/testvectors")
 add_test(NAME protocol.crypto COMMAND test_crypto)
 add_test(NAME protocol.envelope COMMAND test_protocol)
 add_test(NAME protocol.websocket COMMAND test_websocket)
@@ -18,6 +19,10 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME protocol.testvectors
            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/protocol/testvectors/verify.py
                    ${PROJECT_SOURCE_DIR}/protocol/testvectors/crypto-v1.json ${PROJECT_SOURCE_DIR}/docs/PROTOCOL.md)
+  # Draft 1.2 console.notify text rule, recomputed the same way.
+  add_test(NAME protocol.testvectors_notice
+           COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/protocol/testvectors/verify_notice.py
+                   ${PROJECT_SOURCE_DIR}/protocol/testvectors/notice-v1.json)
 endif()
 
 if(TARGET nova_mock_bridge)
@@ -79,7 +84,13 @@ if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_F
                    -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --pairing-code 123456)
   # With these mock flags the capability-rejection, provider, revoke and draft 1.2 files/klog checks must run, not skip.
   set_tests_properties(conformance.mock PROPERTIES TIMEOUT 180
-                       FAIL_REGULAR_EXPRESSION "SKIP (capabilities\\.|provider\\.|auth\\.revoke_self|files\\.|klog\\.)")
+                       FAIL_REGULAR_EXPRESSION "SKIP (capabilities\\.|provider\\.|auth\\.revoke_self|files\\.|klog\\.|notify\\.)")
+  # Draft 1.2 approval by on-screen code (PROTOCOL.md 10.4): READ_KERNEL_LOG comes only from the screen code.
+  add_test(NAME conformance.mock_screen_approval
+           COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --revoke-self
+                   -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100 --screen-approval)
+  set_tests_properties(conformance.mock_screen_approval PROPERTIES TIMEOUT 120
+                       FAIL_REGULAR_EXPRESSION "SKIP (approval\\.|klog\\.|notify\\.)")
   set_tests_properties(conformance.detects_failure PROPERTIES TIMEOUT 60
                        PASS_REGULAR_EXPRESSION "FAIL pairing.complete")
 endif()

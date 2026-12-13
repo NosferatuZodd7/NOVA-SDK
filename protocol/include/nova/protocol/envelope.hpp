@@ -102,5 +102,10 @@ std::string display_safe(std::string_view s);
 // otherwise at most 1024 code points of segments joined by single '/', none empty, "." or "..", none
 // over 255 bytes, no backslash and no character display_safe() removes. Input is valid UTF-8.
 bool is_valid_files_path(std::string_view p);
+// Draft 1.2 (PROTOCOL.md §10.3): what console.notify shows, "NOVA (<client_name>): <text>". Both parts go
+// through display_safe() and the text loses leading and trailing spaces. nullopt when `text` is over
+// kMaxNoticeLength code points before cleaning, or nothing displayable remains. Inputs are valid UTF-8.
+constexpr std::size_t kMaxNoticeLength = 120;
+std::optional<std::string> notice_text(std::string_view client_name, std::string_view text);
 
 }  // namespace nova::protocol

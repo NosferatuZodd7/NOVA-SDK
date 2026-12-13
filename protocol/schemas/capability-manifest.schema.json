@@ -28,7 +28,8 @@
         "MANAGE_JOBS",
         "ADMIN_OPERATIONS",
         "READ_FILES",
-        "READ_KERNEL_LOG"
+        "READ_KERNEL_LOG",
+        "NOTIFY_CONSOLE"
       ]
     },
     "capability": {

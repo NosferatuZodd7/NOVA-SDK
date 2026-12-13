@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -30,6 +31,10 @@ struct MockBridgeConfig {
     std::optional<std::string> pairing_code;
     // Simulates the console user approving MANAGE_PLUGINS / ADMIN_OPERATIONS / READ_KERNEL_LOG (draft 1.2).
     bool approve_privileged_scopes = false;
+    // Draft 1.2 (PROTOCOL.md 10.4): approval by on-screen code. A pairing that requests a privileged scope gets
+    // its code through on_screen_code (the simulated console screen) instead of on_pairing_code, and the code
+    // is the approval. Off by default.
+    bool screen_approval = false;
     // Testing aid, off by default: report telemetry.metrics as unsupported and games.library as supported but
     // unavailable, so clients and nova-conformance can exercise CAPABILITY_UNSUPPORTED / CAPABILITY_UNAVAILABLE.
     bool unavailable_sample = false;
@@ -44,6 +49,10 @@ struct MockBridgeConfig {
     std::function<void(const std::string&)> log;
     // The provider's local output channel (PROTOCOL.md 4.2): receives the pairing code and the client name.
     std::function<void(const std::string& code, const std::string& client_name)> on_pairing_code;
+    // Draft 1.2: the simulated console screen for screen_approval (code, client name, privileged scopes asked).
+    std::function<void(const std::string& code, const std::string& client_name, const std::vector<std::string>& scopes)> on_screen_code;
+    // Draft 1.2 (PROTOCOL.md 10.3): the simulated console screen for console.notify (the text as shown).
+    std::function<void(const std::string& shown)> on_notice;
 };
 
 class MockBridge final : public InProcessServer {

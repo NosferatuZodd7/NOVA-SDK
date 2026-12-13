@@ -1,7 +1,8 @@
 # NOVA Bridge protocol — version 1.0
 
 Status: **draft contract, v1.0** (not frozen). Section 10 adds **draft 1.2**
-items (read-only files metadata and a kernel-log relay): an additive minor that
+items (read-only files metadata, a kernel-log relay, console notices and
+approval by an on-screen code): an additive minor that
 is **not released and needs a hardware test**; nothing in it is frozen either.
 This file is the single source of truth for the
 wire format shared by NOVA-SDK (clients) and the NOVA Runtime (repository
@@ -213,7 +214,7 @@ more scopes for something the provider does not implement.
 `READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`,
 `MEDIA_STREAM`, `MEDIA_EXPORT`, `MANAGE_PLUGINS`, `MANAGE_PROFILES`,
 `MANAGE_JOBS`, `ADMIN_OPERATIONS`. Draft 1.2 (§10): `READ_FILES`,
-`READ_KERNEL_LOG`.
+`READ_KERNEL_LOG`, `NOTIFY_CONSOLE`.
 
 Default grant by `client_kind`:
 - `tv`: `READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`, `MEDIA_STREAM`.
@@ -222,8 +223,11 @@ Default grant by `client_kind`:
   must approve them during pairing through the provider. A provider that has
   no way to ask never grants them. Draft 1.2: `READ_KERNEL_LOG` is privileged
   in the same way (the kernel log is system-wide and unredacted).
-- Draft 1.2: `READ_FILES` is **opt-in**: in no default, granted to either
-  kind only when `requested_scopes` names it, and needs no approval.
+- Draft 1.2: `READ_FILES` and `NOTIFY_CONSOLE` are **opt-in**: in no
+  default, granted to either kind only when `requested_scopes` names them,
+  and need no approval.
+- Draft 1.2: §10.4 defines one way to approve: the provider shows the
+  pairing code on the console's screen only, and entering it is the approval.
 - `requested_scopes` absent or empty requests the default grant. Otherwise the
   request is the known names in it: names a 1.0 server does not know (from a
   newer minor) are ignored, not an error, so a list of only unknown names
@@ -243,7 +247,8 @@ Default grant by `client_kind`:
    service). For the NOVA Runtime v1 it is the payload's own output (e.g. the
    terminal of the loader on the PC that sent it), not the TV screen; L3 (§4.4)
    says what that means on a LAN. Clients tell the user where their provider
-   shows the code and never promise an on-screen code.
+   shows the code and never promise an on-screen code. Draft 1.2: the result
+   may say where (`code_shown_on`, §10.4).
    `client_name` is 1..64 code points of untrusted text from a peer that has
    not logged in. The display-safe rule removes control characters
    (U+0000–U+001F, U+007F–U+009F) and bidirectional formatting characters
@@ -469,6 +474,7 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | `files.list {root, path?, cursor?, limit?}` | `READ_FILES` | `files.read` | **draft 1.2**; paginated, `limit` ≤ 200 |
 | `files.stat {root, path?}` | `READ_FILES` | `files.read` | **draft 1.2** |
 | `klog.read {cursor?, limit?}` | `READ_KERNEL_LOG` | `klog.read` | **draft 1.2** (§10.2); a tail, not a page |
+| `console.notify {text}` | `NOTIFY_CONSOLE` | `console.notify` | **draft 1.2** (§10.3); a plain on-screen notice |
 
 There is no shell, memory, process-control or arbitrary-path method, and there
 will not be one in the public API.
@@ -561,18 +567,19 @@ What every 1.x receiver tolerates, so that minors stay additive:
   deliver events the client does not know;
 - unknown error codes: handled by `retryable` (§3).
 
-## 10. Draft 1.2: read-only files and the kernel-log relay
+## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval
 
 **Draft, not released, needs a hardware test.** Additive to 1.0 (§9): a 1.0
 client never sees these names unless it asks for them, and a server without
 them answers `METHOD_NOT_FOUND`. The wire `version` stays `"1.0"` until 1.2 is
-released. Nothing here is frozen, and none of it changes pairing: §4.2 is
-unchanged, and the only new privileged scope (`READ_KERNEL_LOG`) follows the
-existing rule that a provider with no way to ask never grants it.
+released. Nothing here is frozen. §4.2 is unchanged except for one optional result
+member (§10.4), and the only new privileged scope (`READ_KERNEL_LOG`) follows
+the existing rule that a provider with no way to ask never grants it.
 
 Capabilities (§5): `files.read` (`READ_FILES`) and `klog.read`
 (`READ_KERNEL_LOG`), each with `limitations` strings that say what the
-provider can and cannot do; `events.files.roots_changed` (`READ_SYSTEM`).
+provider can and cannot do; `events.files.roots_changed` (`READ_SYSTEM`);
+`console.notify` (`NOTIFY_CONSOLE`).
 Their `version` is `"1.2"`. Check order is §3.1 as for every method:
 `CAPABILITY_UNSUPPORTED` before `PERMISSION_DENIED`, which comes before any
 params check.
@@ -637,6 +644,60 @@ data, 256 KiB per message).
   provider itself.
 - No event: a client polls.
 
+### 10.3 Console notices
+
+A short plain-text notice on the console's screen, for an app's own events
+(for example "transfer finished"). It changes no console state, so its scope
+needs no approval, but it is opt-in: `NOTIFY_CONSOLE` is in no default.
+
+- `console.notify {text}` → `{}`. `text` is 1..120 code points (counted
+  before cleaning).
+- The provider shows exactly `NOVA (<client_name>): <text>`: both parts made
+  display-safe (§4.2), the text without leading or trailing spaces
+  (U+0020). A text with nothing displayable left → `INVALID_REQUEST`.
+  `protocol/testvectors/notice-v1.json` has the cases (NOVA-SDK:
+  `nova::protocol::notice_text`); the prefix keeps a client's text apart from
+  the system's own messages and from the pairing code.
+- At most 3 notices per device in any 30 s. The next one, or one while the
+  provider is still handing the previous one to the console, →
+  `RATE_LIMITED` with `details.retry_after_ms`, after every other check.
+- `{}` means the provider accepted the notice and handed it to the console's
+  notification call. There is no delivery acknowledgement: whether it shows
+  (during a game, with notifications silenced) is up to the console. A
+  provider with no screen now answers `CAPABILITY_UNAVAILABLE`.
+- Never a confirmation: a notice returns no answer from the person at the
+  console. It is visible to anyone watching the screen, Remote Play or a
+  broadcast, so clients put nothing private in it.
+- No event.
+
+### 10.4 Approval by an on-screen code
+
+The way a provider with a screen approves a privileged scope (§4.1) at
+pairing. Only a person who can see the console's screen can approve; reading
+the provider's output channel (§4.2) is not enough.
+
+- When `requested_scopes` names a privileged scope and the provider offers
+  this approval, it shows the pairing code, the client name and the
+  privileged scopes asked for **on the console's screen only**, not on its
+  output channel. The `auth.pair.begin` result says so with
+  `code_shown_on: "screen"`; otherwise `"output"`. A 1.0 server omits the
+  member, which means `"output"`.
+- A correct `auth.pair.complete` proof for such a pairing is the approval:
+  `granted_scopes` then includes the privileged scopes requested (still never
+  more than requested, §4.1). Attempts, expiry and the failed-authentication
+  limit are those of §4.2.
+- A provider grants a privileged scope only after an approval on the console
+  itself. A code shown on the output channel never approves one; a provider
+  without this approval (or another console-local one) never grants them.
+- If the screen cannot take the code now, `auth.pair.begin` answers
+  `CAPABILITY_UNAVAILABLE` (retryable): the code is never sent elsewhere
+  instead.
+- Clients tell the user to look at the TV when `code_shown_on` is
+  `"screen"`. Risks: anyone who sees the screen (in the room, through Remote
+  Play or a broadcast) can read the code while it is pending; a screen that
+  does not show it (notifications off, during a game) makes approval fail
+  closed.
+
 ## Appendix A. Test vectors
 
 All values are lowercase hex; strings are UTF-8. This appendix is checked by
@@ -699,7 +760,7 @@ notifications (it drops the oldest first).
 
 | Method | Result |
 |---|---|
-| `auth.pair.begin` | `{pairing_id, expires_in_ms}` |
+| `auth.pair.begin` | `{pairing_id, expires_in_ms, code_shown_on?: output\|screen}` (`code_shown_on`: draft 1.2, §10.4) |
 | `auth.pair.complete` | `{device_id, device_secret, granted_scopes[]}` |
 | `auth.devices.list` | `{devices: [{device_id, client_name, client_kind, granted_scopes[], paired_at}]}`: the paired devices; revoked ones are not listed |
 | `auth.devices.revoke` | `{revoked: device_id}` |
@@ -722,3 +783,4 @@ notifications (it drops the oldest first).
 | `files.list` (draft 1.2) | page of Entry; Entry = `{name, type: dir\|file\|symlink\|other, size?, mtime?}` (§10.1) |
 | `files.stat` (draft 1.2) | one Entry |
 | `klog.read` (draft 1.2) | `{items: [{ts, text}], next_cursor: string, lost?}`: a tail, `next_cursor` always present (§10.2) |
+| `console.notify` (draft 1.2) | `{}` (§10.3) |

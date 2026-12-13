@@ -413,6 +413,22 @@
       "version": "1.2"
     },
     {
+      "id": "console.notify",
+      "supported": true,
+      "available": true,
+      "permission_required": "NOTIFY_CONSOLE",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "draft 1.2: not released, needs hardware test",
+        "plain text toast, prefixed with NOVA and the client name; no delivery acknowledgement",
+        "at most 3 notices per device in 30 s",
+        "simulated: printed by nova-mock-bridge, shown on no screen"
+      ],
+      "version": "1.2"
+    },
+    {
       "id": "events.files.roots_changed",
       "supported": true,
       "available": true,

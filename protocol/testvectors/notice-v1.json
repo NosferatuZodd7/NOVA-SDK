@@ -1,0 +1,79 @@
+{
+  "_comment": "Draft 1.2 console.notify text rule (PROTOCOL.md section 10.3): shown = 'NOVA (' + clean(client_name) + '): ' + trim_spaces(clean(text)); null = INVALID_REQUEST (text over 120 code points before cleaning, or nothing displayable left). clean() is the display-safe rule of section 4.2. For independent review.",
+  "version": 1,
+  "max_text_code_points": 120,
+  "cases": [
+    {
+      "name": "plain",
+      "client_name": "OrbisLink",
+      "text": "Transfer finished",
+      "shown": "NOVA (OrbisLink): Transfer finished"
+    },
+    {
+      "name": "line breaks and tabs removed",
+      "client_name": "OrbisLink",
+      "text": "Line one\nLine two\t!",
+      "shown": "NOVA (OrbisLink): Line oneLine two!"
+    },
+    {
+      "name": "bidi in name and text removed",
+      "client_name": "Evil\u202eName",
+      "text": "ok\u200f",
+      "shown": "NOVA (EvilName): ok"
+    },
+    {
+      "name": "C1 control and DEL removed",
+      "client_name": "app",
+      "text": "a\u0085b\u007fc",
+      "shown": "NOVA (app): abc"
+    },
+    {
+      "name": "spaces trimmed after cleaning",
+      "client_name": "app",
+      "text": "\u0007  spaced out  \u2066",
+      "shown": "NOVA (app): spaced out"
+    },
+    {
+      "name": "only control and bidi characters",
+      "client_name": "app",
+      "text": "\u0007\u202e\n",
+      "shown": null
+    },
+    {
+      "name": "only spaces",
+      "client_name": "app",
+      "text": "   ",
+      "shown": null
+    },
+    {
+      "name": "120 code points",
+      "client_name": "app",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "shown": "NOVA (app): xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "name": "121 code points",
+      "client_name": "app",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "shown": null
+    },
+    {
+      "name": "120 two-byte code points",
+      "client_name": "app",
+      "text": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+      "shown": "NOVA (app): \u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+    },
+    {
+      "name": "length counted before cleaning",
+      "client_name": "app",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\ny",
+      "shown": null
+    },
+    {
+      "name": "non-ASCII kept",
+      "client_name": "Sala",
+      "text": "Transfer\u00eancia conclu\u00edda \u2713",
+      "shown": "NOVA (Sala): Transfer\u00eancia conclu\u00edda \u2713"
+    }
+  ]
+}

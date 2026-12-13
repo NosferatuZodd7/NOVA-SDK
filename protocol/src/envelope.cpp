@@ -76,6 +76,15 @@ std::string display_safe(std::string_view s) {
     return out;
 }
 
+std::optional<std::string> notice_text(std::string_view client_name, std::string_view text) {
+    if (utf8_length(text) > kMaxNoticeLength) return std::nullopt;
+    std::string t = display_safe(text);
+    const auto first = t.find_first_not_of(' ');
+    if (first == std::string::npos) return std::nullopt;
+    t = t.substr(first, t.find_last_not_of(' ') - first + 1);
+    return "NOVA (" + display_safe(client_name) + "): " + t;
+}
+
 bool is_valid_files_path(std::string_view p) {
     if (p.empty()) return true;
     if (utf8_length(p) > 1024 || p.find('\\') != std::string_view::npos || display_safe(p) != p) return false;

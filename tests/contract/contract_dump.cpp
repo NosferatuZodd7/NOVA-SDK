@@ -131,7 +131,8 @@ int main(int argc, char** argv) {
         for (auto [m, p] : {std::pair<const char*, json>{"files.roots", json::object()},
                             {"files.list", {{"root", "usb0"}, {"path", "music"}, {"limit", 2}}},
                             {"files.stat", {{"root", "usb0"}, {"path", "readme.txt"}}},
-                            {"klog.read", {{"limit", 2}}}}) {
+                            {"klog.read", {{"limit", 2}}},
+                            {"console.notify", {{"text", "contract"}}}}) {
             auto r = c.call(m, p).get();
             if (!r) throw std::runtime_error(std::string(m) + ": " + r.error().message);
         }
