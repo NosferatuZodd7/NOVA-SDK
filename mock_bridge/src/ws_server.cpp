@@ -171,14 +171,23 @@ void WsServer::serve(std::shared_ptr<ConnIo> io, const std::string& remote) {
             decoder.feed(buf, std::size_t(n));
         }
         if (id) handler_.on_close(*id);  // no-op if the bridge already closed it
-        // After our close frame, read and drop what the peer still sends (the rest of an oversized
-        // frame, its close reply) until it closes: closing with unread data resets the connection.
-        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-        while (io->is_closed() && !stopping_ && std::chrono::steady_clock::now() < until) {
-            auto w = net::wait_readable(io->fd, 100);
-            if (w == net::WaitResult::Timeout) continue;
-            if (w != net::WaitResult::Ready || net::recv_some(io->fd, buf, sizeof buf) <= 0) break;
-        }
+    }
+    // After our last answer (a close frame or an HTTP error): shut down the send side only, then read
+    // and drop what the peer still sends until it closes, 2 s or 1 MiB. Closing with unread data
+    // resets the connection and the peer may lose that answer.
+    {
+        std::lock_guard<std::mutex> lock(io->wmu);
+        io->closed = true;
+        net::shutdown_send(io->fd);
+    }
+    auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    std::size_t drained = 0;
+    while (!stopping_ && drained < (1u << 20) && std::chrono::steady_clock::now() < until) {
+        auto w = net::wait_readable(io->fd, 100);
+        if (w == net::WaitResult::Timeout) continue;
+        long n = w == net::WaitResult::Ready ? net::recv_some(io->fd, buf, sizeof buf) : -1;
+        if (n <= 0) break;
+        drained += std::size_t(n);
     }
     std::lock_guard<std::mutex> lock(io->wmu);
     net::shutdown_socket(io->fd);

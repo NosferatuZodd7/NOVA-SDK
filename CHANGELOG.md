@@ -39,7 +39,9 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   2 s, before closing. Shutting down both sides while the peer was still
   sending (for example the rest of an oversized frame) made Windows reset the
   connection, and the peer lost the 1009 close frame (seen in the MinGW CI
-  job). New internal helper `shutdown_send()`.
+  job). New internal helper `shutdown_send()`. It now also does so after an
+  HTTP error (400, 403, 404, 503), and the drain stops after 1 MiB as well as
+  2 s, like the NOVA Runtime bridge.
 
 ### Not done
 - Next improvement: on Windows, protect the stored NOVA credentials with DPAPI
