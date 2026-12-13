@@ -1,6 +1,8 @@
 # OrbisLink registration transfer — `orbislink-transfer/1`
 
-Status: **draft, version 1.**
+Status: **draft, version 1.** Both apps keep it experimental and off in
+published builds until it has run between a real OrbisLinkTV and OrbisLink
+with a real console, and an independent review has no open points.
 
 > **This is not part of NOVA Bridge.** It is a separate protocol between two
 > apps, OrbisLink (desktop, Qt/C++) and OrbisLinkTV (Android TV, Kotlin). It
@@ -422,7 +424,7 @@ On the TV, at the **third** wrong confirmation code the TV sends TV_RESULT
      registration of \<nickname\> (\<account\>)"), where \<apelido\> is the
      **stored** registration's `nickname` (or "PS5" / "PS4" from its stored
      `isPs5` when empty) and \<conta\> is `account.name` (the account is the
-     same one; the TV keeps no account names).
+     same one).
 7. **Exactly one terminal answer**, across both steps: the first of these
    events ends the dialog, the TV seals at most one TV_RESULT (`k_tv` encrypts
    once, §5.5), and every later event is ignored:
@@ -678,8 +680,9 @@ keeps them as `RegisteredConsole` objects in its Keystore-encrypted store.
   whose `account_id` is the registration's, cleaned and cut to 96 bytes as in
   §7; when there is no such entry, or no visible character remains, "PSN
   account". `pc_payload_names` in the vectors pins both conversions. TV:
-  shown in step 2 of the confirmation (§6.1). OrbisLinkTV
-  keeps no account names today, so it does not store it.
+  shown in step 2 of the confirmation (§6.1). The TV MAY keep it as the
+  account's label, only inside its encrypted store (§8.4) and never in logs
+  (§9); a label the user already gave the account on the TV wins.
 - **`address_hint`**: PC: the `address` of the `settings.json` `consoles`
   entry whose `host_id` matches the registration's (case-insensitively), as
   stored, only when it is an IP literal that §8.2 accepts; otherwise the
@@ -712,7 +715,8 @@ On "Guardar" the TV stores, in its Android-Keystore-encrypted credential
 store: `hostId` ← `host_id`, `nickname` ← `console.name`, `accountId` ←
 `account.id`, `isPs5` ← `ps5`, `target` ← `target`, `registKey` and `rpKey` ←
 the 16 decoded bytes, `rpKeyType` ← `rp_key_type`, and `passcode` in an
-optional field, only when the payload has one (§8.3). It replaces an existing
+optional field, only when the payload has one (§8.3), and MAY keep
+`account.name` as the account's label (§8.3). It replaces an existing
 registration for the same `host_id` and `account.id`, which the confirmation
 said (§6.1). The TV never exports what it stores: not over this protocol, not
 to backups, not to logs.

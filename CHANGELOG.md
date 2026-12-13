@@ -52,6 +52,10 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   decision for the explicit patent grant, made while the contributors are few.
   New `NOTICE` file; every SDK source's SPDX identifier changed. Bundled
   nlohmann/json keeps its own MIT license.
+- REGISTRATION_TRANSFER.md (maintainer decisions, no wire change): the
+  transfer stays experimental until it has run on a real TV and console and an
+  independent review has no open points; the TV MAY keep `account.name` as the
+  account's label, only in its encrypted store and never in logs.
 
 ### Added (contract, draft 1.2: not released, needs hardware test)
 - Protocol v1.0 is still not frozen; this is an additive **draft** minor
