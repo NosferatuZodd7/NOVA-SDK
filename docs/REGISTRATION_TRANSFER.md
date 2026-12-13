@@ -1,8 +1,10 @@
 # OrbisLink registration transfer — `orbislink-transfer/1`
 
-Status: **draft, version 1.** Both apps keep it experimental and off in
-published builds until it has run between a real OrbisLinkTV and OrbisLink
-with a real console, and an independent review has no open points.
+Status: **draft, version 1.** By the user's decision, both apps turn it on in
+their testing builds (OrbisLink testing builds, OrbisLinkTV `-dev.N`
+pre-releases), marked experimental there. Stable releases keep it off until it
+has run between a real OrbisLinkTV and OrbisLink with a real console, and an
+independent review has no open points.
 
 > **This is not part of NOVA Bridge.** It is a separate protocol between two
 > apps, OrbisLink (desktop, Qt/C++) and OrbisLinkTV (Android TV, Kotlin). It
