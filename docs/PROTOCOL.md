@@ -762,6 +762,10 @@ console**; a client never receives the raw value.
      (serial numbers, account and device ids)
 
   then the result is cut to 256 code points. `\b` is the ASCII word boundary.
+  The patterns define the result as a backtracking engine (ECMAScript, or
+  Python's `re` with `re.ASCII`) gives it with replace-all; an implementation
+  should not run a regex engine on console data (NOVA-SDK uses a linear
+  scanner per pattern, checked against Python's `re` by the vectors).
   For the values in the vectors, applying the rule again changes nothing;
   `nova-conformance` uses that as a check on what a provider sends.
   `protocol/testvectors/redact-v1.json` has the cases (NOVA-SDK:

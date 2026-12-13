@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 The contract text changed (PROTOCOL.md), hence the version bump.
 
+### Fixed
+- `nova::protocol::redact_evidence` no longer uses `std::regex`: MSVC's engine gave up on 1024-code-point inputs
+  (`error_complexity`), and a backtracking engine is a time and stack risk on a console. Each of the eight
+  patterns of redaction v1 is now a hand-written scanner, linear in the input, with exactly the regex result;
+  `redact-v1.json` keeps its 29 cases and adds 9 adversarial ones (8 of 1024 code points, one of 64 KiB that is
+  withheld), and a test bounds their run time.
+
 ### Added (draft 1.2, not released, needs hardware test)
 - `discovery.probe {}` (PROTOCOL.md §10.5): a read-only snapshot of a fixed list of 14 keys (firmware, nine
   sysctl values, CPU and SoC temperature, whether a title runs and its id, never its name), for evidence per

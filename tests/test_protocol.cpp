@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Envelope codec round trips, strict validation, limits, enums and tables.
+#include <chrono>
+#include <cstring>
 #include <fstream>
 
 #include "nova/protocol/envelope.hpp"
@@ -262,6 +264,16 @@ TEST_CASE(draft_1_2_discovery_probe) {
         else CHECK(got && *got == c["redacted"].get<std::string>());
         if (got) CHECK(redact_evidence(*got) == got);  // a redacted value is left as it is
     }
+    // Linear scanner (no regex engine): adversarial inputs of the maximum size stay fast.
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int k = 0; k < 200; ++k)
+        for (const char* piece : {"1.2:", ":a", "ab:", "a.", "a1", "0a-", " /"}) {
+            std::string big;
+            while (big.size() + std::strlen(piece) <= kMaxEvidenceInput) big += piece;
+            CHECK(redact_evidence(big).has_value());
+        }
+    CHECK(!redact_evidence(std::string(64 * 1024, '1')).has_value());  // over the input limit: withheld at once
+    CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
 }
 
 TEST_CASE(capability_and_job_json) {

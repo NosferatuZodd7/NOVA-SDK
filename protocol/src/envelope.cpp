@@ -2,7 +2,7 @@
 #include "nova/protocol/envelope.hpp"
 
 #include <algorithm>
-#include <regex>
+#include <vector>
 
 #include "nova/protocol/websocket.hpp"
 
@@ -88,21 +88,165 @@ std::optional<std::string> notice_text(std::string_view client_name, std::string
     return "NOVA (" + display_safe(client_name) + "): " + t;
 }
 
+namespace {
+
+// Redaction v1 (PROTOCOL.md §10.5) without std::regex: one hand-written scanner per pattern, each linear in
+// the input, giving exactly what a backtracking regex engine (ECMAScript, Python's re with re.ASCII) gives for
+// that pattern with replace-all. protocol/testvectors/verify_redact.py recomputes the vectors with Python's re.
+bool is_digit(char c) { return c >= '0' && c <= '9'; }
+bool is_alpha(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+bool is_alnum(char c) { return is_digit(c) || is_alpha(c); }
+bool is_hex(char c) { return is_digit(c) || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'); }
+bool is_word(char c) { return is_alnum(c) || c == '_'; }  // \b in ASCII mode; bytes >= 0x80 are not word
+
+struct Hit {
+    std::size_t len = 0;   // > 0: a match of this many bytes
+    std::size_t keep = 0;  // bytes at its start kept before the tag ("$1")
+    std::size_t skip = 1;  // no match: bytes known to start none
+};
+
+template <class Match>
+std::string replace_all(const std::string& s, const char* tag, Match match) {
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size();) {
+        const Hit h = match(i);
+        if (h.len) {
+            out.append(s, i, h.keep);
+            out += tag;
+            i += h.len;
+        } else {
+            out.append(s, i, h.skip);
+            i += h.skip;
+        }
+    }
+    return out;
+}
+
+std::string redact_v1(const std::string& in) {
+    std::string s = in;
+    auto run = [&s](std::size_t i, bool (*cls)(char), std::size_t cap) {  // length of the class run at i, up to cap
+        std::size_t r = 0;
+        while (i + r < s.size() && r < cap && cls(s[i + r])) ++r;
+        return r;
+    };
+    auto starts_word = [&s](std::size_t i) { return is_word(s[i]) && (i == 0 || !is_word(s[i - 1])); };
+    auto ends_word = [&s](std::size_t e) { return e >= s.size() || !is_word(s[e]); };
+    constexpr std::size_t kAll = std::string::npos;
+
+    // 1. [A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+ : every start inside one run reaches the same end, so a failed run is skipped.
+    s = replace_all(s, "<account>", [&](std::size_t i) {
+        auto user = [](char c) { return is_alnum(c) || c == '.' || c == '_' || c == '%' || c == '+' || c == '-'; };
+        auto host = [](char c) { return is_alnum(c) || c == '.' || c == '-'; };
+        std::size_t e = i;
+        while (e < s.size() && user(s[e])) ++e;
+        if (e == i) return Hit{};
+        std::size_t h = e + 1;
+        while (e < s.size() && s[e] == '@' && h < s.size() && host(s[h])) ++h;
+        if (e < s.size() && s[e] == '@' && h > e + 1) return Hit{h - i, 0, 0};
+        return Hit{0, 0, e - i};
+    });
+    // 2. \b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b
+    s = replace_all(s, "<mac>", [&](std::size_t i) {
+        if (i + 17 > s.size() || !starts_word(i)) return Hit{};
+        for (std::size_t g = 0; g < 6; ++g) {
+            const std::size_t p = i + 3 * g;
+            if (!is_hex(s[p]) || !is_hex(s[p + 1]) || (g > 0 && s[p - 1] != ':' && s[p - 1] != '-')) return Hit{};
+        }
+        return ends_word(i + 17) ? Hit{17, 0, 0} : Hit{};
+    });
+    // 3. \b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b : a shorter group would be followed by a digit, so each is a whole run.
+    s = replace_all(s, "<ipv4>", [&](std::size_t i) {
+        if (!is_digit(s[i]) || !starts_word(i)) return Hit{};
+        std::size_t p = i;
+        for (int g = 0; g < 4; ++g) {
+            const std::size_t r = run(p, is_digit, 4);
+            if (r < 1 || r > 3) return Hit{};
+            p += r;
+            if (g < 3) {
+                if (p >= s.size() || s[p] != '.') return Hit{};
+                ++p;
+            }
+        }
+        return ends_word(p) ? Hit{p - i, 0, 0} : Hit{};
+    });
+    // 4. \b[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7}\b : the same, with hex groups.
+    s = replace_all(s, "<ipv6>", [&](std::size_t i) {
+        if (!is_hex(s[i]) || !starts_word(i)) return Hit{};
+        std::size_t p = i;
+        for (int g = 0; g < 8; ++g) {
+            const std::size_t r = run(p, is_hex, 5);
+            if (r < 1 || r > 4) return Hit{};
+            p += r;
+            if (g < 7) {
+                if (p >= s.size() || s[p] != ':') return Hit{};
+                ++p;
+            }
+        }
+        return ends_word(p) ? Hit{p - i, 0, 0} : Hit{};
+    });
+    // 5. (?:H{1,4})?(?::H{1,4})*::(?:H{1,4}(?::H{1,4})*)? with H = [0-9A-Fa-f], no \b. Before "::" every hex
+    // group must be a whole run of 1..4 followed by ':'; chain[p] (computed right to left) is where the "::"
+    // reached from the ':' at p starts. After "::" the groups are greedy up to 4 and nothing follows.
+    {
+        const std::size_t n = s.size();
+        std::vector<std::size_t> hexend(n + 1, 0), chain(n + 1, kAll);
+        hexend[n] = n;
+        for (std::size_t p = n; p-- > 0;) hexend[p] = is_hex(s[p]) ? (p + 1 < n && is_hex(s[p + 1]) ? hexend[p + 1] : p + 1) : p;
+        for (std::size_t p = n; p-- > 0;) {
+            if (s[p] != ':' || p + 1 >= n) continue;
+            if (s[p + 1] == ':') chain[p] = p;
+            else if (is_hex(s[p + 1])) {
+                const std::size_t e = hexend[p + 1];
+                if (e - (p + 1) <= 4 && e < n && s[e] == ':') chain[p] = chain[e];
+            }
+        }
+        s = replace_all(s, "<ipv6>", [&](std::size_t i) {
+            std::size_t q = kAll;
+            if (s[i] == ':') q = chain[i];
+            else if (is_hex(s[i]) && hexend[i] - i <= 4 && hexend[i] < n && s[hexend[i]] == ':') q = chain[hexend[i]];
+            if (q == kAll) return Hit{};
+            std::size_t p = q + 2;
+            if (p < n && is_hex(s[p])) {
+                p += std::min<std::size_t>(4, hexend[p] - p);
+                while (p + 1 < n && s[p] == ':' && is_hex(s[p + 1])) p += 1 + std::min<std::size_t>(4, hexend[p + 1] - (p + 1));
+            }
+            return Hit{p - i, 0, 0};
+        });
+    }
+    // 6. (^|[ =:("'])/[^ "')]* -> "$1<path>"
+    s = replace_all(s, "<path>", [&](std::size_t i) {
+        auto stop = [](char c) { return c == ' ' || c == '"' || c == '\'' || c == ')'; };
+        std::size_t keep;
+        if (i == 0 && s[0] == '/') keep = 0;
+        else if (i + 1 < s.size() && s[i + 1] == '/' && (s[i] == ' ' || s[i] == '=' || s[i] == ':' || s[i] == '(' || s[i] == '"' || s[i] == '\'')) keep = 1;
+        else return Hit{};
+        std::size_t e = i + keep + 1;
+        while (e < s.size() && !stop(s[e])) ++e;
+        return Hit{e - i, keep, 0};
+    });
+    // 7. \b[0-9A-Fa-f]{16,}\b : no start inside the run (no boundary there), so a failed run is skipped.
+    s = replace_all(s, "<hex>", [&](std::size_t i) {
+        if (!is_hex(s[i]) || !starts_word(i)) return Hit{};
+        const std::size_t r = run(i, is_hex, kAll);
+        return r >= 16 && ends_word(i + r) ? Hit{r, 0, 0} : Hit{0, 0, r};
+    });
+    // 8. \b(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{10,}\b
+    s = replace_all(s, "<id>", [&](std::size_t i) {
+        if (!is_alnum(s[i]) || !starts_word(i)) return Hit{};
+        const std::size_t r = run(i, is_alnum, kAll);
+        bool digit = false, alpha = false;
+        for (std::size_t k = i; k < i + r; ++k) (is_digit(s[k]) ? digit : alpha) = true;
+        return r >= 10 && digit && alpha && ends_word(i + r) ? Hit{r, 0, 0} : Hit{0, 0, r};
+    });
+    return s;
+}
+
+}  // namespace
+
 std::optional<std::string> redact_evidence(std::string_view raw) {
     if (!ws::is_valid_utf8(raw) || utf8_length(raw) > kMaxEvidenceInput) return std::nullopt;
-    // ASCII-only patterns, applied in this order (protocol/testvectors/verify_redact.py has the same list).
-    static const std::pair<std::regex, const char*> kRules[] = {
-        {std::regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"), "<account>"},
-        {std::regex("\\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\\b"), "<mac>"},
-        {std::regex("\\b[0-9]{1,3}(?:\\.[0-9]{1,3}){3}\\b"), "<ipv4>"},
-        {std::regex("\\b[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7}\\b"), "<ipv6>"},
-        {std::regex("(?:[0-9A-Fa-f]{1,4})?(?::[0-9A-Fa-f]{1,4})*::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?"), "<ipv6>"},
-        {std::regex("(^|[ =:(\"'])/[^ \"')]*"), "$1<path>"},
-        {std::regex("\\b[0-9A-Fa-f]{16,}\\b"), "<hex>"},
-        {std::regex("\\b(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{10,}\\b"), "<id>"},
-    };
-    std::string s = display_safe(raw);
-    for (const auto& [re, tag] : kRules) s = std::regex_replace(s, re, tag);
+    std::string s = redact_v1(display_safe(raw));
     std::size_t cps = 0, i = 0;
     for (; i < s.size(); ++i)
         if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80 && cps++ == kMaxEvidenceLength) break;
