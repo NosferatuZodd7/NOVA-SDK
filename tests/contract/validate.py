@@ -68,6 +68,8 @@ def main() -> int:
         ("params", {"method": "files.stat", "params": {"path": "a"}}),
         ("params", {"method": "klog.read", "params": {"limit": 0}}),
         ("params", {"method": "console.notify", "params": {"text": "x" * 121}}),
+        ("params", {"method": "auth.pair.begin", "params": {"client_name": "c", "client_kind": "tv", "client_nonce": "0" * 32,
+                                                            "requested_scopes": ["READ_DISCOVERIES"]}}),
         ("capability-manifest", {"capabilities": [{"id": "x", "supported": False, "available": True,
                                  "permission_required": "READ_EVERYTHING", "granted": False, "provider": "p",
                                  "platforms": [], "limitations": [], "version": "1.0"}]}),

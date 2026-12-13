@@ -9,6 +9,17 @@ All notable changes to this project are documented here. The format follows
 The contract text changed (PROTOCOL.md), hence the version bump.
 
 ### Added (draft 1.2, not released, needs hardware test)
+- `discovery.probe {}` (PROTOCOL.md §10.5): a read-only snapshot of a fixed list of 14 keys (firmware, nine
+  sysctl values, CPU and SoC temperature, whether a title runs and its id, never its name), for evidence per
+  console and firmware. New opt-in scope `READ_DISCOVERY` (bit 13), capability `discovery.probe`, at most one
+  probe per device in 10 s. String values pass redaction `v1` on the provider before they leave: display-safe,
+  then accounts (`user@host`), MAC, IPv4, IPv6, absolute paths, long hex runs and serial-like words replaced by
+  tags, cut to 256 code points; over 1024 code points or invalid UTF-8 is `withheld`. NOVA-SDK:
+  `nova::protocol::redact_evidence`, `is_valid_title_id`, `kDiscoveryKeys`; `protocol/testvectors/redact-v1.json`
+  (29 cases) with `verify_redact.py` (ctest `protocol.testvectors_redact`). Mock Bridge: `fixtures/discovery.json`
+  (simulated raw values, redacted by the mock). Conformance: `discovery.check_order`, `discovery.granted`,
+  `discovery.probe` (every key once, in order, typed, strings unchanged by the rule again, `title.id` pattern),
+  `discovery.rate_limit` (with `--limits`); the draft device also requests `READ_DISCOVERY`. Schemas updated.
 - `console.notify {text}` (PROTOCOL.md §10.3): a plain on-screen notice for an
   app's own events, capability `console.notify`, new opt-in scope
   `NOTIFY_CONSOLE` (bit 12; in no default, granted only when named, no

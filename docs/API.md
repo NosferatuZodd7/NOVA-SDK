@@ -73,7 +73,7 @@ of sending the held calls unsigned; they fail with `TRANSPORT_ERROR`
 `pair_begin` requests the kind's default scopes unless a `ScopeSet` is passed.
 `MANAGE_PLUGINS` and `ADMIN_OPERATIONS` (and, draft 1.2, `READ_KERNEL_LOG`) are only granted if approved through
 the provider (some never grant them; draft 1.2: `PairingTicket::code_shown_on == "screen"` means the code, and the
-approval, are on the console's screen, PROTOCOL.md §10.4); draft 1.2 `READ_FILES` and `NOTIFY_CONSOLE` only if the set names them; check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
+approval, are on the console's screen, PROTOCOL.md §10.4); draft 1.2 `READ_FILES`, `NOTIFY_CONSOLE` and `READ_DISCOVERY` only if the set names them; check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
 connection that ran `pair_begin`: if the client reconnects in between, the
 pairing answers `NOT_FOUND` and has to be started again (closing that
 connection cancels the pairing). While another pairing is pending,

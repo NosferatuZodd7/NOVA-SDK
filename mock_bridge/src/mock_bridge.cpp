@@ -102,6 +102,7 @@ struct MockBridge::Impl {
         std::string id, secret, name, kind, paired_at;
         ScopeSet scopes;
         std::deque<Clock::time_point> notices;  // console.notify times in the last 30 s (draft 1.2)
+        Clock::time_point probed;               // last discovery.probe (draft 1.2)
     };
     struct Conn {
         Peer peer;
@@ -154,7 +155,7 @@ struct MockBridge::Impl {
     std::map<std::string, std::deque<Clock::time_point>> failed_logins;  // by address
 
     // fixtures
-    json system, caps_fixture, library, plugins, profiles, telemetry, diagnostics, notifications, files, klog;
+    json system, caps_fixture, library, plugins, profiles, telemetry, diagnostics, notifications, files, klog, discovery;
     std::string provider_id = "mock";
     std::optional<std::string> active_profile;
 
@@ -181,6 +182,7 @@ struct MockBridge::Impl {
         notifications = load_fixture(dir, "notifications.json", false);
         files = load_fixture(dir, "files.json", false);
         klog = load_fixture(dir, "klog.json", false);
+        discovery = load_fixture(dir, "discovery.json", false);
         if (!caps_fixture.is_object() || !caps_fixture.contains("capabilities") ||
             !caps_fixture["capabilities"].is_array())
             throw std::runtime_error("mock bridge: capabilities.json must be {\"capabilities\": [...]}");
@@ -209,6 +211,7 @@ struct MockBridge::Impl {
         ensure(notifications, "notifications");
         ensure(files, "roots");
         ensure(klog, "lines");
+        if (!discovery.is_object()) discovery = json::object();
     }
 
     // ---------------------------------------------------------------- files, klog (draft 1.2, PROTOCOL.md 10)
@@ -281,6 +284,49 @@ struct MockBridge::Impl {
         if (cfg.on_notice) cfg.on_notice(*shown);
         log("notice shown for device " + c.device_id);
         return json::object();
+    }
+
+    // discovery.probe (draft 1.2, PROTOCOL.md 10.5): every key in order, redacted here, before it leaves;
+    // at most one probe per device in 10 s.
+    json discovery_probe(const Conn& c) {
+        auto d = devices.find(c.device_id);
+        if (d == devices.end()) throw Fail(ErrorCode::Unauthenticated, "device no longer paired");
+        const auto since = Clock::now() - d->second.probed;
+        if (cfg.rate_limits && d->second.probed != Clock::time_point{} && since < std::chrono::seconds(10)) {
+            auto left = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::seconds(10) - since);
+            throw Fail(ErrorCode::RateLimited, "one probe per device in 10 s", {{"retry_after_ms", std::max<long long>(1, left.count())}});
+        }
+        d->second.probed = Clock::now();
+        const json values = discovery.value("values", json::object());
+        const json unavailable = discovery.value("unavailable", json::array());
+        json items = json::array();
+        for (const auto& k : proto::kDiscoveryKeys) {
+            const std::string key(k.key), type(k.type);
+            json item = {{"key", key}, {"status", "missing"}};
+            auto v = values.find(key);
+            const bool typed = v != values.end() && (type == "string"    ? v->is_string()
+                                                     : type == "integer" ? v->is_number_integer()
+                                                     : type == "number"  ? v->is_number()
+                                                                         : v->is_boolean());
+            if (std::find(unavailable.begin(), unavailable.end(), key) != unavailable.end()) item["status"] = "unavailable";
+            else if (v == values.end()) item["status"] = "missing";
+            else if (!typed) item["status"] = "unavailable";
+            else if (key == "title.id") {
+                const bool ok = proto::is_valid_title_id(v->get<std::string>());
+                item["status"] = ok ? "ok" : "withheld";
+                if (ok) item["value"] = *v;
+            } else if (type == "string") {
+                auto r = proto::redact_evidence(v->get<std::string>());
+                item["status"] = r ? "ok" : "withheld";
+                if (r) item["value"] = *r;
+            } else {
+                item["status"] = "ok";
+                item["value"] = *v;
+            }
+            items.push_back(item);
+        }
+        log("discovery probe for device " + c.device_id);
+        return {{"redaction", "v1"}, {"items", items}};
     }
 
     // klog.read: cursor "<instance>.<seq>"; next_cursor is always present (a tail, not a page).
@@ -719,6 +765,7 @@ struct MockBridge::Impl {
         }
         if (m == "klog.read") return klog_read(req);
         if (m == "console.notify") return console_notify(c, req);
+        if (m == "discovery.probe") return discovery_probe(c);
         if (m == "jobs.list") {
             json out = json::array();
             for (const auto& [id, r] : jobs) out.push_back(job_view(r, c));
@@ -809,7 +856,7 @@ struct MockBridge::Impl {
             throw Fail(ErrorCode::Unauthenticated, "wrong pairing code");
         }
         Device d{"dev-" + proto::random_hex(8), proto::generate_device_secret(), pairing->client_name, pairing->kind,
-                 proto::now_timestamp(), pairing->scopes, {}};
+                 proto::now_timestamp(), pairing->scopes, {}, {}};
         end_pairing(cid, c);
         devices[d.id] = d;
         log("device paired: " + d.id);
@@ -1055,7 +1102,7 @@ void MockBridge::stop() {
 DeviceCredentials MockBridge::add_device(const std::string& client_name, ClientKind kind, ScopeSet scopes) {
     std::lock_guard<std::mutex> lock(impl_->mu);
     Impl::Device d{"dev-" + proto::random_hex(8), proto::generate_device_secret(), client_name,
-                   std::string(proto::to_string(kind)), proto::now_timestamp(), scopes, {}};
+                   std::string(proto::to_string(kind)), proto::now_timestamp(), scopes, {}, {}};
     impl_->devices[d.id] = d;
     return {d.id, d.secret};
 }

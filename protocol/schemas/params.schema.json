@@ -707,6 +707,25 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "discovery.probe"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/discovery.probe"
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -740,7 +759,7 @@
         },
         "requested_scopes": {
           "type": "array",
-          "maxItems": 13,
+          "maxItems": 14,
           "items": {
             "enum": [
               "READ_SYSTEM",
@@ -755,7 +774,8 @@
               "ADMIN_OPERATIONS",
               "READ_FILES",
               "READ_KERNEL_LOG",
-              "NOTIFY_CONSOLE"
+              "NOTIFY_CONSOLE",
+              "READ_DISCOVERY"
             ]
           }
         },
@@ -1151,6 +1171,10 @@
       "required": [
         "text"
       ]
+    },
+    "discovery.probe": {
+      "type": "object",
+      "properties": {}
     }
   }
 }

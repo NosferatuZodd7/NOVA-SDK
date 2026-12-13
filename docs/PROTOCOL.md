@@ -214,7 +214,7 @@ more scopes for something the provider does not implement.
 `READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`,
 `MEDIA_STREAM`, `MEDIA_EXPORT`, `MANAGE_PLUGINS`, `MANAGE_PROFILES`,
 `MANAGE_JOBS`, `ADMIN_OPERATIONS`. Draft 1.2 (§10): `READ_FILES`,
-`READ_KERNEL_LOG`, `NOTIFY_CONSOLE`.
+`READ_KERNEL_LOG`, `NOTIFY_CONSOLE`, `READ_DISCOVERY`.
 
 Default grant by `client_kind`:
 - `tv`: `READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`, `MEDIA_STREAM`.
@@ -223,7 +223,7 @@ Default grant by `client_kind`:
   must approve them during pairing through the provider. A provider that has
   no way to ask never grants them. Draft 1.2: `READ_KERNEL_LOG` is privileged
   in the same way (the kernel log is system-wide and unredacted).
-- Draft 1.2: `READ_FILES` and `NOTIFY_CONSOLE` are **opt-in**: in no
+- Draft 1.2: `READ_FILES`, `NOTIFY_CONSOLE` and `READ_DISCOVERY` are **opt-in**: in no
   default, granted to either kind only when `requested_scopes` names them,
   and need no approval.
 - Draft 1.2: §10.4 defines one way to approve: the provider shows the
@@ -475,6 +475,7 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | `files.stat {root, path?}` | `READ_FILES` | `files.read` | **draft 1.2** |
 | `klog.read {cursor?, limit?}` | `READ_KERNEL_LOG` | `klog.read` | **draft 1.2** (§10.2); a tail, not a page |
 | `console.notify {text}` | `NOTIFY_CONSOLE` | `console.notify` | **draft 1.2** (§10.3); a plain on-screen notice |
+| `discovery.probe` | `READ_DISCOVERY` | `discovery.probe` | **draft 1.2** (§10.5); a fixed list, redacted on the console |
 
 There is no shell, memory, process-control or arbitrary-path method, and there
 will not be one in the public API.
@@ -569,7 +570,7 @@ What every 1.x receiver tolerates, so that minors stay additive:
   deliver events the client does not know;
 - unknown error codes: handled by `retryable` (§3).
 
-## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval
+## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval, discovery probe
 
 **Draft, not released, needs a hardware test.** Additive to 1.0 (§9): a 1.0
 client never sees these names unless it asks for them, and a server without
@@ -581,7 +582,7 @@ the existing rule that a provider with no way to ask never grants it.
 Capabilities (§5): `files.read` (`READ_FILES`) and `klog.read`
 (`READ_KERNEL_LOG`), each with `limitations` strings that say what the
 provider can and cannot do; `events.files.roots_changed` (`READ_SYSTEM`);
-`console.notify` (`NOTIFY_CONSOLE`).
+`console.notify` (`NOTIFY_CONSOLE`); `discovery.probe` (`READ_DISCOVERY`).
 Their `version` is `"1.2"`. Check order is §3.1 as for every method:
 `CAPABILITY_UNSUPPORTED` before `PERMISSION_DENIED`, which comes before any
 params check.
@@ -707,6 +708,73 @@ the provider's output channel (§4.2) is not enough.
   does not show it (notifications off, during a game) makes approval fail
   closed.
 
+### 10.5 Discovery probe (per-firmware evidence)
+
+A read-only snapshot of a fixed list of facts about the running system, so
+that compatibility work can be based on evidence per console and firmware
+(which sysctl keys exist, what the temperatures read, whether a title runs)
+instead of guesses. **Off by default** on a console: a provider offers it
+only after its user turns it on, and `READ_DISCOVERY` is opt-in (in no
+default). Values are redacted **by the provider, before they leave the
+console**; a client never receives the raw value.
+
+- `discovery.probe {}` → `{redaction: "v1", items: [{key, status, value?}]}`.
+  `items` holds every key of the table below exactly once, in this order,
+  and no other key. `status` is `ok` (the value is given), `missing` (this
+  console or firmware does not have it), `unavailable` (reading it failed
+  now) or `withheld` (the provider does not give it: over the input limit,
+  not valid UTF-8, or a title id that does not match its pattern). `value`
+  is present only with `ok`.
+- Keys and value types:
+
+  | Key | Type | Meaning |
+  |---|---|---|
+  | `firmware` | string | the firmware version, as in `system.getInfo` |
+  | `sysctl.kern.ostype` | string | |
+  | `sysctl.kern.osrelease` | string | |
+  | `sysctl.kern.osreldate` | integer | |
+  | `sysctl.kern.version` | string | build line; redaction removes the build host and paths |
+  | `sysctl.hw.model` | string | |
+  | `sysctl.hw.machine` | string | |
+  | `sysctl.hw.ncpu` | integer | |
+  | `sysctl.hw.physmem` | integer | bytes |
+  | `sysctl.hw.pagesize` | integer | bytes |
+  | `temperature.cpu` | number | °C, measured (not estimated) |
+  | `temperature.soc` | number | °C, measured (not estimated) |
+  | `title.running` | boolean | a title is in the foreground |
+  | `title.id` | string | `^[A-Z]{4}[0-9]{5}$` only; never the title's name |
+
+  `sysctl.*` are read by name and never written; no other sysctl is read for
+  this method.
+- Redaction `v1`, for every string value (`title.id` is checked against its
+  pattern instead): a value that is not valid UTF-8 or is over 1024 code
+  points is `withheld`. Otherwise: display-safe (§4.2), then each of these
+  ASCII patterns, in order, is replaced everywhere by its tag:
+
+  1. `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+` → `<account>`
+  2. `\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b` → `<mac>`
+  3. `\b[0-9]{1,3}(?:\.[0-9]{1,3}){3}\b` → `<ipv4>`
+  4. `\b[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7}\b` → `<ipv6>`
+  5. `(?:[0-9A-Fa-f]{1,4})?(?::[0-9A-Fa-f]{1,4})*::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?` → `<ipv6>`
+  6. `(^|[ =:("'])/[^ "')]*` → the first character kept, then `<path>`
+  7. `\b[0-9A-Fa-f]{16,}\b` → `<hex>`
+  8. `\b(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{10,}\b` → `<id>`
+     (serial numbers, account and device ids)
+
+  then the result is cut to 256 code points. `\b` is the ASCII word boundary.
+  For the values in the vectors, applying the rule again changes nothing;
+  `nova-conformance` uses that as a check on what a provider sends.
+  `protocol/testvectors/redact-v1.json` has the cases (NOVA-SDK:
+  `nova::protocol::redact_evidence`; `verify_redact.py` recomputes them).
+  The rule removes more than it must (for example a long revision number);
+  it is a floor, and a provider may withhold more, never less.
+- At most one probe per device in any 10 s; the next →
+  `RATE_LIMITED` with `details.retry_after_ms`, after every other check.
+- What it never gives: names of titles, users or accounts, the console's
+  serial number, network addresses, files or paths, or any value outside the
+  table. It changes nothing on the console.
+- No event.
+
 ## Appendix A. Test vectors
 
 All values are lowercase hex; strings are UTF-8. This appendix is checked by
@@ -793,3 +861,4 @@ notifications (it drops the oldest first).
 | `files.stat` (draft 1.2) | one Entry |
 | `klog.read` (draft 1.2) | `{items: [{ts, text}], next_cursor: string, lost?}`: a tail, `next_cursor` always present (§10.2) |
 | `console.notify` (draft 1.2) | `{}` (§10.3) |
+| `discovery.probe` (draft 1.2) | `{redaction: "v1", items: [{key, status: ok\|missing\|unavailable\|withheld, value?}]}`: every key of §10.5 once, in order |

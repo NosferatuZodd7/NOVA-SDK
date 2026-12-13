@@ -29,7 +29,8 @@
         "ADMIN_OPERATIONS",
         "READ_FILES",
         "READ_KERNEL_LOG",
-        "NOTIFY_CONSOLE"
+        "NOTIFY_CONSOLE",
+        "READ_DISCOVERY"
       ]
     },
     "capability": {

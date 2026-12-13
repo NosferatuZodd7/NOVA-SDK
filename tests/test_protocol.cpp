@@ -207,7 +207,7 @@ TEST_CASE(draft_1_2_scopes_and_paths) {
         CHECK(!default_scopes(kind).has(Scope::ReadFiles));
         CHECK(!default_scopes(kind).has(Scope::ReadKernelLog));
     }
-    CHECK(opt_in_scopes() == (ScopeSet{Scope::ReadFiles, Scope::NotifyConsole}));
+    CHECK(opt_in_scopes() == (ScopeSet{Scope::ReadFiles, Scope::NotifyConsole, Scope::ReadDiscovery}));
     CHECK(privileged_scopes().has(Scope::ReadKernelLog) && !privileged_scopes().has(Scope::ReadFiles));
     CHECK(ScopeSet::from_strings({"READ_FILES", "READ_KERNEL_LOG"})->bits() == ((1u << 10) | (1u << 11)));
     CHECK(*find_method("klog.read")->scope == Scope::ReadKernelLog);
@@ -233,6 +233,34 @@ TEST_CASE(draft_1_2_console_notify) {
         auto got = notice_text(c["client_name"].get<std::string>(), c["text"].get<std::string>());
         if (c["shown"].is_null()) CHECK(!got.has_value());
         else CHECK(got && *got == c["shown"].get<std::string>());
+    }
+}
+
+// Draft 1.2 (PROTOCOL.md 10.5): READ_DISCOVERY is opt-in; values follow protocol/testvectors/redact-v1.json.
+TEST_CASE(draft_1_2_discovery_probe) {
+    for (auto kind : {ClientKind::Tv, ClientKind::Desktop}) CHECK(!default_scopes(kind).has(Scope::ReadDiscovery));
+    CHECK(opt_in_scopes().has(Scope::ReadDiscovery) && !privileged_scopes().has(Scope::ReadDiscovery));
+    CHECK(ScopeSet::from_strings({"READ_DISCOVERY"})->bits() == (1u << 13));
+    CHECK(*find_method("discovery.probe")->scope == Scope::ReadDiscovery);
+    CHECK_EQ(find_method("discovery.probe")->capability, "discovery.probe");
+    CHECK(is_valid_title_id("CUSA12345") && is_valid_title_id("PPSA01234"));
+    CHECK(!is_valid_title_id("cusa12345") && !is_valid_title_id("CUSA1234") && !is_valid_title_id("CUSA123456"));
+    CHECK(std::size(kDiscoveryKeys) == 14);
+    std::ifstream in(std::string(NOVA_TESTVECTORS_DIR) + "/redact-v1.json");
+    json v = json::parse(in, nullptr, false);
+    CHECK(v.is_object() && v["max_input_code_points"] == kMaxEvidenceInput && v["max_output_code_points"] == kMaxEvidenceLength);
+    CHECK(v["cases"].size() > 20);
+    for (const auto& c : v["cases"]) {
+        std::string raw;
+        if (c.contains("raw_hex"))
+            for (std::size_t i = 0; i + 1 < c["raw_hex"].get<std::string>().size(); i += 2)
+                raw.push_back(static_cast<char>(std::stoi(c["raw_hex"].get<std::string>().substr(i, 2), nullptr, 16)));
+        else
+            raw = c["raw"].get<std::string>();
+        auto got = redact_evidence(raw);
+        if (c["redacted"].is_null()) CHECK(!got.has_value());
+        else CHECK(got && *got == c["redacted"].get<std::string>());
+        if (got) CHECK(redact_evidence(*got) == got);  // a redacted value is left as it is
     }
 }
 

@@ -429,6 +429,22 @@
       "version": "1.2"
     },
     {
+      "id": "discovery.probe",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_DISCOVERY",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "draft 1.2: not released, needs hardware test",
+        "a fixed list of keys, redacted before it leaves the provider (redaction v1)",
+        "at most 1 probe per device in 10 s",
+        "simulated values (fixtures/discovery.json)"
+      ],
+      "version": "1.2"
+    },
+    {
       "id": "events.files.roots_changed",
       "supported": true,
       "available": true,

@@ -299,6 +299,7 @@ public:
                 files_checks(*s, draft);
                 klog_checks(*s, draft);
                 notify_checks(*s, draft);
+                discovery_checks(*s, draft);
             }
             revoke_draft(draft);
         } else {
@@ -1318,6 +1319,7 @@ private:
         requested.add(proto::Scope::ReadFiles);
         requested.add(proto::Scope::ReadKernelLog);
         requested.add(proto::Scope::NotifyConsole);
+        requested.add(proto::Scope::ReadDiscovery);
         const std::string cn = proto::generate_nonce();
         auto r = call(*s, "auth.pair.begin", {{"client_name", "nova-conformance-draft"}, {"client_kind", "desktop"},
                                               {"requested_scopes", requested.to_strings()}, {"client_nonce", cn}});
@@ -1556,6 +1558,55 @@ private:
         for (int i = 0; i < 4 && !last.is_error(proto::ErrorCode::RateLimited); ++i)
             last = call(*s, "console.notify", {{"text", "nova-conformance rate check"}});
         expect("notify.rate_limit", last.rate_limited_with_retry_after(), "expected RATE_LIMITED with retry_after_ms, got " + last.describe());
+    }
+
+    // ------------------------------------------------------------ draft 1.2: discovery probe (PROTOCOL.md 10.5)
+    // Every key once, in order; values of the right type, strings already redacted (redaction v1 leaves them
+    // as they are), title.id in its pattern. --limits probes again at once: RATE_LIMITED.
+
+    void discovery_checks(Session& main, const std::optional<Credentials>& d) {
+        if (!check_order(main, "discovery.check_order", "discovery.probe", {{"discovery.probe", json::object()}}))
+            return add("discovery.granted", Status::Skip, "capability discovery.probe not supported");
+        auto s = draft_session(d, proto::Scope::ReadDiscovery, "discovery.granted", "READ_DISCOVERY was requested by name but not granted");
+        if (!s) return;
+        add("discovery.granted", Status::Pass, "READ_DISCOVERY granted when requested by name");
+        auto r = call(*s, "discovery.probe", json::object());
+        const json& res = r.resp.result;
+        std::vector<std::string> wrong;
+        if (!r.ok() || !res.is_object() || res.value("redaction", "") != "v1" || !res.contains("items") || !res["items"].is_array() ||
+            res["items"].size() != std::size(proto::kDiscoveryKeys))
+            wrong.push_back("expected {redaction:\"v1\", items:[14 items]}, got " + (r.ok() ? res.dump() : r.describe()));
+        int ok = 0;
+        for (std::size_t i = 0; wrong.empty() && i < res["items"].size(); ++i) {
+            const json& it = res["items"][i];
+            const auto& k = proto::kDiscoveryKeys[i];
+            const std::string key(k.key), type(k.type), status = it.is_object() ? it.value("status", "") : "";
+            if (!it.is_object() || it.value("key", "") != key) {
+                wrong.push_back("item " + std::to_string(i) + " should be " + key + ": " + it.dump());
+                continue;
+            }
+            if (status != "ok" && status != "missing" && status != "unavailable" && status != "withheld") wrong.push_back(key + ": status " + it.dump());
+            if (status != "ok") {
+                if (it.contains("value")) wrong.push_back(key + ": value without status ok");
+                continue;
+            }
+            ++ok;
+            const json v = it.value("value", json());
+            const bool typed = type == "string"    ? v.is_string()
+                               : type == "integer" ? v.is_number_integer()
+                               : type == "number"  ? v.is_number()
+                                                   : v.is_boolean();
+            if (!typed) wrong.push_back(key + ": not a " + type + ": " + v.dump());
+            else if (key == "title.id" && !proto::is_valid_title_id(v.get<std::string>())) wrong.push_back("title.id outside its pattern");
+            else if (type == "string" && key != "title.id") {
+                const std::string sv = v.get<std::string>();
+                if (proto::redact_evidence(sv) != sv) wrong.push_back(key + ": not redacted (v1)");
+            }
+        }
+        expect("discovery.probe", wrong.empty(), join(wrong), std::to_string(ok) + " of 14 keys with a value, all redacted");
+        if (!o_.limits) return;
+        auto again = call(*s, "discovery.probe", json::object());
+        expect("discovery.rate_limit", again.rate_limited_with_retry_after(), "expected RATE_LIMITED with retry_after_ms, got " + again.describe());
     }
 
     // PROTOCOL.md 10.4: auth.pair.begin may say where the code is; "screen" means entering it approves the

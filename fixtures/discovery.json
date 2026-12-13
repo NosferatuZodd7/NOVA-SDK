@@ -1,0 +1,18 @@
+{
+  "_comment": "SIMULATED raw values for the mock's discovery.probe (PROTOCOL.md section 10.5, draft 1.2). The mock redacts them before they leave; keys not listed are 'missing'.",
+  "values": {
+    "firmware": "11.00",
+    "sysctl.kern.ostype": "FreeBSD",
+    "sysctl.kern.osrelease": "9.0-RELEASE",
+    "sysctl.kern.osreldate": 900000,
+    "sysctl.kern.version": "FreeBSD 9.0-RELEASE #0: Mon Jan  1 00:00:00 UTC 2026\n    builder@build-host.example:/usr/obj/usr/src/sys/SIMULATED\n",
+    "sysctl.hw.model": "Simulated CPU (serial AB12CD34EF56, lan 00:00:5e:00:53:01, peer 192.0.2.17)",
+    "sysctl.hw.machine": "amd64",
+    "sysctl.hw.ncpu": 8,
+    "sysctl.hw.physmem": 8589934592,
+    "temperature.cpu": 52.5,
+    "title.running": true,
+    "title.id": "CUSA00000"
+  },
+  "unavailable": ["temperature.soc"]
+}

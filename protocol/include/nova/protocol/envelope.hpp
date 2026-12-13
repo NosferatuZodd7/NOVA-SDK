@@ -107,5 +107,26 @@ bool is_valid_files_path(std::string_view p);
 // kMaxNoticeLength code points before cleaning, or nothing displayable remains. Inputs are valid UTF-8.
 constexpr std::size_t kMaxNoticeLength = 120;
 std::optional<std::string> notice_text(std::string_view client_name, std::string_view text);
+// Draft 1.2 (PROTOCOL.md §10.5): a discovery value made safe to leave the console. display_safe(), then
+// "user@host" (<account>), MAC, IPv4 and IPv6 addresses, absolute paths, hex runs of 16+ and words of 10+
+// letters and digits that mix both are replaced by a <tag>, then the result is cut to kMaxEvidenceLength
+// code points. nullopt (withheld) when `raw` is not valid UTF-8 or is over kMaxEvidenceInput code points.
+// protocol/testvectors/redact-v1.json has the cases (applying it again changes none of them).
+constexpr std::size_t kMaxEvidenceInput = 1024;
+constexpr std::size_t kMaxEvidenceLength = 256;
+std::optional<std::string> redact_evidence(std::string_view raw);
+// Draft 1.2 (PROTOCOL.md §10.5): the keys of discovery.probe, in order, with their value type
+// ("string", "integer", "number" or "boolean"), and the only accepted form of "title.id".
+struct DiscoveryKey {
+    std::string_view key, type;
+};
+constexpr DiscoveryKey kDiscoveryKeys[] = {
+    {"firmware", "string"},          {"sysctl.kern.ostype", "string"}, {"sysctl.kern.osrelease", "string"},
+    {"sysctl.kern.osreldate", "integer"}, {"sysctl.kern.version", "string"}, {"sysctl.hw.model", "string"},
+    {"sysctl.hw.machine", "string"}, {"sysctl.hw.ncpu", "integer"},   {"sysctl.hw.physmem", "integer"},
+    {"sysctl.hw.pagesize", "integer"}, {"temperature.cpu", "number"},  {"temperature.soc", "number"},
+    {"title.running", "boolean"},    {"title.id", "string"},
+};
+bool is_valid_title_id(std::string_view id);  // ^[A-Z]{4}[0-9]{5}$
 
 }  // namespace nova::protocol

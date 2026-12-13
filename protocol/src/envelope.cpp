@@ -2,6 +2,9 @@
 #include "nova/protocol/envelope.hpp"
 
 #include <algorithm>
+#include <regex>
+
+#include "nova/protocol/websocket.hpp"
 
 namespace nova::protocol {
 
@@ -83,6 +86,34 @@ std::optional<std::string> notice_text(std::string_view client_name, std::string
     if (first == std::string::npos) return std::nullopt;
     t = t.substr(first, t.find_last_not_of(' ') - first + 1);
     return "NOVA (" + display_safe(client_name) + "): " + t;
+}
+
+std::optional<std::string> redact_evidence(std::string_view raw) {
+    if (!ws::is_valid_utf8(raw) || utf8_length(raw) > kMaxEvidenceInput) return std::nullopt;
+    // ASCII-only patterns, applied in this order (protocol/testvectors/verify_redact.py has the same list).
+    static const std::pair<std::regex, const char*> kRules[] = {
+        {std::regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+"), "<account>"},
+        {std::regex("\\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\\b"), "<mac>"},
+        {std::regex("\\b[0-9]{1,3}(?:\\.[0-9]{1,3}){3}\\b"), "<ipv4>"},
+        {std::regex("\\b[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){7}\\b"), "<ipv6>"},
+        {std::regex("(?:[0-9A-Fa-f]{1,4})?(?::[0-9A-Fa-f]{1,4})*::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?"), "<ipv6>"},
+        {std::regex("(^|[ =:(\"'])/[^ \"')]*"), "$1<path>"},
+        {std::regex("\\b[0-9A-Fa-f]{16,}\\b"), "<hex>"},
+        {std::regex("\\b(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{10,}\\b"), "<id>"},
+    };
+    std::string s = display_safe(raw);
+    for (const auto& [re, tag] : kRules) s = std::regex_replace(s, re, tag);
+    std::size_t cps = 0, i = 0;
+    for (; i < s.size(); ++i)
+        if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80 && cps++ == kMaxEvidenceLength) break;
+    return s.substr(0, i);
+}
+
+bool is_valid_title_id(std::string_view id) {
+    if (id.size() != 9) return false;
+    for (std::size_t i = 0; i < 9; ++i)
+        if (i < 4 ? (id[i] < 'A' || id[i] > 'Z') : (id[i] < '0' || id[i] > '9')) return false;
+    return true;
 }
 
 bool is_valid_files_path(std::string_view p) {

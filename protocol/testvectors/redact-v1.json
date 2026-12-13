@@ -1,0 +1,152 @@
+{
+ "description": "Draft 1.2 discovery evidence redaction (PROTOCOL.md 10.5). raw (or raw_hex, bytes) -> redacted; null means withheld.",
+ "max_input_code_points": 1024,
+ "max_output_code_points": 256,
+ "cases": [
+  {
+   "name": "plain",
+   "raw": "FreeBSD",
+   "redacted": "FreeBSD"
+  },
+  {
+   "name": "release_kept",
+   "raw": "9.0-RELEASE",
+   "redacted": "9.0-RELEASE"
+  },
+  {
+   "name": "kern_version",
+   "raw": "FreeBSD 9.0-RELEASE #0 r123456: Tue Dec 13 12:34:56 UTC 2026\n    builder@build-host.example:/usr/obj/usr/src/sys/ORBIS\n",
+   "redacted": "FreeBSD 9.0-RELEASE #0 r123456: Tue Dec 13 12:34:56 UTC 2026    <account>:<path>"
+  },
+  {
+   "name": "email",
+   "raw": "contact: someone@example.com today",
+   "redacted": "contact: <account> today"
+  },
+  {
+   "name": "mac_colon",
+   "raw": "wlan0 ether 00:00:5e:00:53:01 up",
+   "redacted": "wlan0 ether <mac> up"
+  },
+  {
+   "name": "mac_dash",
+   "raw": "lan 00-00-5E-00-53-AF",
+   "redacted": "lan <mac>"
+  },
+  {
+   "name": "ipv4",
+   "raw": "inet 192.0.2.17 netmask 0xffffff00",
+   "redacted": "inet <ipv4> netmask <id>"
+  },
+  {
+   "name": "ipv4_in_brackets",
+   "raw": "peer=[198.51.100.4]:9090",
+   "redacted": "peer=[<ipv4>]:9090"
+  },
+  {
+   "name": "ipv6_compressed",
+   "raw": "inet6 2001:db8::1 prefixlen 64",
+   "redacted": "inet6 <ipv6> prefixlen 64"
+  },
+  {
+   "name": "ipv6_full",
+   "raw": "2001:0db8:0000:0000:0000:ff00:0042:8329",
+   "redacted": "<ipv6>"
+  },
+  {
+   "name": "ipv6_mapped_ipv4",
+   "raw": "::ffff:192.0.2.1",
+   "redacted": "<ipv6>:<ipv4>"
+  },
+  {
+   "name": "time_kept",
+   "raw": "12:34:56",
+   "redacted": "12:34:56"
+  },
+  {
+   "name": "path_absolute",
+   "raw": "image /system/common/lib/libkernel.sprx loaded",
+   "redacted": "image <path> loaded"
+  },
+  {
+   "name": "path_after_equals",
+   "raw": "dir=/user/home/1234abcd/savedata",
+   "redacted": "dir=<path>"
+  },
+  {
+   "name": "relative_kept",
+   "raw": "a/b ratio 1/2",
+   "redacted": "a/b ratio 1/2"
+  },
+  {
+   "name": "hex_long",
+   "raw": "key 0123456789abcdef0123 end",
+   "redacted": "key <hex> end"
+  },
+  {
+   "name": "hex_short_kept",
+   "raw": "flags 0xff00 and deadbeef",
+   "redacted": "flags 0xff00 and deadbeef"
+  },
+  {
+   "name": "serial_like",
+   "raw": "serial AB12CD34EF56 ok",
+   "redacted": "serial <id> ok"
+  },
+  {
+   "name": "title_id_kept",
+   "raw": "CUSA12345",
+   "redacted": "CUSA12345"
+  },
+  {
+   "name": "ps5_title_id_kept",
+   "raw": "PPSA01234",
+   "redacted": "PPSA01234"
+  },
+  {
+   "name": "letters_only_kept",
+   "raw": "Interconnection",
+   "redacted": "Interconnection"
+  },
+  {
+   "name": "digits_only_kept",
+   "raw": "123456789012",
+   "redacted": "123456789012"
+  },
+  {
+   "name": "controls_removed",
+   "raw": "a\u0007b‮c",
+   "redacted": "abc"
+  },
+  {
+   "name": "non_ascii_kept",
+   "raw": "Größe 30 °C",
+   "redacted": "Größe 30 °C"
+  },
+  {
+   "name": "cut_to_256",
+   "raw": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "redacted": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "name": "input_limit_ok",
+   "raw": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "redacted": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+  },
+  {
+   "name": "over_input_limit",
+   "raw": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+   "redacted": null
+  },
+  {
+   "name": "empty",
+   "raw": "",
+   "redacted": ""
+  },
+  {
+   "name": "invalid_utf8",
+   "raw_hex": "61ff62",
+   "redacted": null
+  }
+ ]
+}
