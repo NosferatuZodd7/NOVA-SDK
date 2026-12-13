@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Internal POSIX socket helpers shared by the client transport and the mock Bridge.
+// Internal socket helpers (POSIX sockets or Winsock) shared by the client transport and the mock Bridge.
 #pragma once
 
 #include <cstddef>

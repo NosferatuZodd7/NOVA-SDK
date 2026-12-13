@@ -8,6 +8,27 @@ All notable changes to this project are documented here. The format follows
 
 The contract text changed (PROTOCOL.md), hence the version bump.
 
+### Added (Windows)
+- Client TCP transport on Windows (Winsock 2, system library `ws2_32`): the
+  POSIX code path with the Winsock calls swapped in (non-blocking connect
+  bounded by the caller's timeout, `TCP_NODELAY`, sockets not inherited by
+  child processes). Error texts come from the system. Protocol and wire format
+  unchanged. One known difference: Windows retries a refused connection for
+  about two seconds, so a refused connect with a shorter timeout reports
+  "connect timed out" where Linux reports the refusal at once.
+- Default random source on Windows: `BCryptGenRandom` with
+  `BCRYPT_USE_SYSTEM_PREFERRED_RNG` (system library `bcrypt`). Only the source
+  of random bytes changed, not the algorithms nor the protocol. It fails
+  closed: any error status, or a length one call cannot fill, gives "random
+  source failed"; there is no fallback.
+- CI: Windows jobs with MSVC and MinGW-w64 (MSYS2) build the SDK and run every
+  test, including the TCP integration tests and nova-conformance against the
+  mock Bridge.
+
+### Not done
+- Next improvement: on Windows, protect the stored NOVA credentials with DPAPI
+  (PROTOCOL.md §4.5 secure storage; the SDK leaves storage to the host).
+
 ### Changed
 - License: NOVA-SDK is now **Apache-2.0** (it was MIT), the maintainer's
   decision for the explicit patent grant, made while the contributors are few.

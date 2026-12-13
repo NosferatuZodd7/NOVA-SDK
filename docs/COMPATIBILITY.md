@@ -27,7 +27,7 @@ releases may break the C++ API; this is called out in the changelog.
 |---|---|
 | Linux (GCC 13, Clang 18) | Built and tested in CI |
 | macOS | Expected to work (POSIX sockets); not tested in CI |
-| Windows | Protocol library and in-process transport only; TCP transport is a TODO (winsock) |
+| Windows (MSVC, MinGW-w64) | Built and tested in CI (TCP transport over Winsock, random source `BCryptGenRandom`) |
 | Console targets | `nova::protocol` is plain C++17 with no OS calls except the replaceable random source; not built or validated on hardware |
 
 ## Dependencies

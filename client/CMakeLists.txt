@@ -13,6 +13,9 @@ target_include_directories(nova_client
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   PRIVATE src)
 target_link_libraries(nova_client PUBLIC nova::protocol Threads::Threads)
+if(WIN32)
+  target_link_libraries(nova_client PUBLIC ws2_32)
+endif()
 set_target_properties(nova_client PROPERTIES
   EXPORT_NAME client
   POSITION_INDEPENDENT_CODE ON

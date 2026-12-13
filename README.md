@@ -144,7 +144,7 @@ the capability-rejection checks run instead of being skipped).
   pairing (PROTOCOL.md §4.4 L3).
 - The device secret is returned by `pair_complete`; store it in the platform's
   secure storage (PROTOCOL.md §4.5). The SDK never logs secrets, proofs or MACs.
-- The TCP transport is POSIX only; Windows (winsock) is a TODO. The in-process
+- The TCP transport uses POSIX sockets, or Winsock on Windows. The in-process
   transport works everywhere.
 - The mock Bridge is a development tool; it prints pairing codes to stdout on
   purpose (stdout is its local output channel) and keeps devices in memory only.
