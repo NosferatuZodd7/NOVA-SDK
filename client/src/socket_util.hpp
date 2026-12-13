@@ -24,6 +24,8 @@ bool send_all(int fd, const char* data, std::size_t len);
 long recv_some(int fd, char* buf, std::size_t len);
 WaitResult wait_readable(int fd, int timeout_ms);
 void shutdown_socket(int fd);
+// Half-close: no more sends, the socket can still read.
+void shutdown_send(int fd);
 void close_socket(int fd);
 
 }  // namespace nova::detail

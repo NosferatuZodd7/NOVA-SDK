@@ -91,6 +91,7 @@ int recv_once(int fd, char* buf, std::size_t len) {
 bool interrupted() { return false; }  // Winsock calls are not interrupted by signals
 void close_fd(int fd) { ::closesocket(to_socket(fd)); }
 constexpr int kShutdownBoth = SD_BOTH;
+constexpr int kShutdownSend = SD_SEND;
 #else
 int to_socket(int fd) { return fd; }
 
@@ -120,6 +121,7 @@ ssize_t recv_once(int fd, char* buf, std::size_t len) { return ::recv(fd, buf, l
 bool interrupted() { return errno == EINTR; }
 void close_fd(int fd) { ::close(fd); }
 constexpr int kShutdownBoth = SHUT_RDWR;
+constexpr int kShutdownSend = SHUT_WR;
 #endif
 
 void configure(int fd) {
@@ -274,6 +276,10 @@ WaitResult wait_readable(int fd, int timeout_ms) {
 
 void shutdown_socket(int fd) {
     if (fd >= 0) ::shutdown(to_socket(fd), kShutdownBoth);
+}
+
+void shutdown_send(int fd) {
+    if (fd >= 0) ::shutdown(to_socket(fd), kShutdownSend);
 }
 
 void close_socket(int fd) {

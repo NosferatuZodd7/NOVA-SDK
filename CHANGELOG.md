@@ -34,6 +34,12 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   to wake the wait (not confirmed on Windows). Timeouts and results are
   otherwise unchanged; an idle `receive()` now wakes up to ten times a
   second. New test `close_unblocks_a_pending_receive`.
+- Mock Bridge (every platform): after sending a close frame it shuts down only
+  its send side and reads and drops what the peer still sends, for at most
+  2 s, before closing. Shutting down both sides while the peer was still
+  sending (for example the rest of an oversized frame) made Windows reset the
+  connection, and the peer lost the 1009 close frame (seen in the MinGW CI
+  job). New internal helper `shutdown_send()`.
 
 ### Not done
 - Next improvement: on Windows, protect the stored NOVA credentials with DPAPI

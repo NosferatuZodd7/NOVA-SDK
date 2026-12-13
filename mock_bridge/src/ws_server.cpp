@@ -27,7 +27,13 @@ struct WsServer::ConnIo {
         closed = true;
         auto frame = ws::encode_close(ws::Role::Server, code, reason);
         net::send_all(fd, frame.data(), frame.size());
-        net::shutdown_socket(fd);
+        // Send side only: shutting down reads while the peer still sends makes Windows reset the
+        // connection, and the peer then loses this close frame unread (serve() drains instead).
+        net::shutdown_send(fd);
+    }
+    bool is_closed() {
+        std::lock_guard<std::mutex> lock(wmu);
+        return closed;
     }
 };
 
@@ -141,7 +147,7 @@ void WsServer::serve(std::shared_ptr<ConnIo> io, const std::string& remote) {
         peer.remote_address = remote;
         auto id = slots_.open(peer);
         bool running = id.has_value();
-        while (running && !stopping_) {
+        while (running && !stopping_ && !io->is_closed()) {
             ws::Message m;
             auto st = decoder.next(m);
             if (st == ws::Decoder::Status::Error) {
@@ -165,6 +171,14 @@ void WsServer::serve(std::shared_ptr<ConnIo> io, const std::string& remote) {
             decoder.feed(buf, std::size_t(n));
         }
         if (id) handler_.on_close(*id);  // no-op if the bridge already closed it
+        // After our close frame, read and drop what the peer still sends (the rest of an oversized
+        // frame, its close reply) until it closes: closing with unread data resets the connection.
+        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (io->is_closed() && !stopping_ && std::chrono::steady_clock::now() < until) {
+            auto w = net::wait_readable(io->fd, 100);
+            if (w == net::WaitResult::Timeout) continue;
+            if (w != net::WaitResult::Ready || net::recv_some(io->fd, buf, sizeof buf) <= 0) break;
+        }
     }
     std::lock_guard<std::mutex> lock(io->wmu);
     net::shutdown_socket(io->fd);
