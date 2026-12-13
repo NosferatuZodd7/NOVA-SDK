@@ -31,6 +31,11 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   `--limits`), `approval.code_shown_on`, `approval.screen_grants`. New ctest
   `conformance.mock_screen_approval`. Host and mock only: **build verified
   and host tests only**.
+- Draft 1.2 `files.roots_changed` (PROTOCOL.md §8, §10.1) also covers free
+  space: it is published when an available root's `free_bytes` appears,
+  disappears or moves by at least 64 MiB since the last event, at most once
+  per provider check; `free_bytes` is given only for an available root.
+  nova-conformance `files.roots` checks that.
 
 ### Added (Windows)
 - Client TCP transport on Windows (Winsock 2, system library `ws2_32`): the

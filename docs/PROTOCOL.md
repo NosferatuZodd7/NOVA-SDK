@@ -528,8 +528,10 @@ listed):
 - `update.completed` `{version}`: a NOVA update was installed (when it takes
   effect is up to the provider).
 - `files.roots_changed` `{}` (draft 1.2): a files root became available or
-  unavailable (for example a USB drive); re-read `files.roots`. Not the same
-  as `storage.changed`, which is about the provider's own storage.
+  unavailable (for example a USB drive), or the free space of an available
+  root moved by at least 64 MiB since the last event (§10.1); re-read
+  `files.roots`. Not the same as `storage.changed`, which is about the
+  provider's own storage.
 - `session.started` `{session_id, device_id}`: a device logged in on some
   connection (a Bridge session, as listed by `sessions.list`, began).
 - `session.ended` `{session_id, device_id}`: that session ended because its
@@ -594,7 +596,14 @@ data, 256 KiB per message).
 - `files.roots` → `{roots: [{id, available, writable, free_bytes?}]}`. `id` is
   1..64 characters; `writable` is `false` in 1.2; `available` is `false` while
   the root cannot be reached (a drive not inserted, or not visible to the
-  provider). `free_bytes` is an integer when known.
+  provider). `free_bytes` is an integer when known, only for an available
+  root.
+- Event `files.roots_changed` `{}` (§8): published when a root's `available`
+  changes, when `free_bytes` of an available root appears, disappears or
+  differs by at least 64 MiB (67108864 bytes) from the value at the last
+  event, at most once per provider check (NOVA checks every 5 s). Small
+  changes do not repeat the event; a client that shows free space re-reads
+  `files.roots` when it needs the exact value.
 - `path`: absent, `null` or `""` means the root itself. Otherwise at most 1024
   code points of segments joined by single `/`; no empty segment, no `.` or
   `..`, no segment over 255 bytes, no leading or trailing `/`, no backslash,

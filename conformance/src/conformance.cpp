@@ -1389,6 +1389,8 @@ private:
                 if (!root.is_object() || !root.contains("id") || !root["id"].is_string() || !root.contains("available") ||
                     !root["available"].is_boolean() || root.value("writable", true) != false)
                     why = "malformed root (needs id, available, writable:false in 1.2): " + root.dump();
+                else if (root.contains("free_bytes") && (!root["free_bytes"].is_number_unsigned() || !root["available"].get<bool>()))
+                    why = "free_bytes must be a non-negative integer, and only for an available root: " + root.dump();
                 else (root["available"].get<bool>() ? avail : unavail) = root["id"].get<std::string>();
             }
         expect("files.roots", why.empty(), why, "available root: " + (avail.empty() ? "none" : avail));
