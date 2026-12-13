@@ -455,6 +455,23 @@ TEST_CASE(login_timeout_closes_instead_of_sending_unsigned) {
     CHECK(wait_until([&] { return env.bridge.connection_count() == 0u; }));
 }
 
+TEST_CASE(close_unblocks_a_pending_receive) {
+    // transport.hpp: close() from another thread ends a pending receive(), on every platform.
+    Env env;
+    auto t = env.raw_transport();
+    REQUIRE(t);
+    receive_text(*t);  // hello
+    auto start = std::chrono::steady_clock::now();
+    std::thread reader([&] {
+        std::string out;
+        (void)t->receive(out, 10s);
+    });
+    std::this_thread::sleep_for(100ms);
+    t->close();
+    reader.join();
+    CHECK(std::chrono::steady_clock::now() - start < 3s);
+}
+
 TEST_CASE(prelogin_idle_timeout) {
     // PROTOCOL.md 1: closed without a login in time, except while the connection's pairing is live.
     auto cfg = Env::config();

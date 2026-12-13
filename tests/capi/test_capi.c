@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 #include "nova/nova_c.h"
 
@@ -29,8 +33,12 @@ static void on_event(const char* name, const char* payload, void* user) {
 }
 
 static void sleep_ms(long ms) {
+#if defined(_WIN32)
+    Sleep((DWORD)ms);
+#else
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
+#endif
 }
 
 /* Extracts a "key":"value" string from flat JSON (test helper only). */

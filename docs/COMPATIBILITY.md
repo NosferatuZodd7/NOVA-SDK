@@ -30,6 +30,15 @@ releases may break the C++ API; this is called out in the changelog.
 | Windows (MSVC, MinGW-w64) | Built and tested in CI (TCP transport over Winsock, random source `BCryptGenRandom`) |
 | Console targets | `nova::protocol` is plain C++17 with no OS calls except the replaceable random source; not built or validated on hardware |
 
+Windows notes for hosts:
+- Windows retries a refused TCP connection for about two seconds, so a closed
+  port often shows up as `connect timed out`, not as a refusal. Treat a connect
+  timeout there as "port closed or the console did not answer".
+- Not confirmed: whether `shutdown()` on a socket wakes a `select()` that
+  another thread is waiting in. The SDK does not rely on it: its waits last at
+  most 100 ms at a time and check for a close in between, so `close()` ends a
+  pending `ITransport::receive()` within about 100 ms (tested in CI).
+
 ## Dependencies
 
 nlohmann/json 3.11.3 (vendored, part of the public `nova::protocol` headers).

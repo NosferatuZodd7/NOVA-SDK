@@ -23,7 +23,11 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   source failed"; there is no fallback.
 - CI: Windows jobs with MSVC and MinGW-w64 (MSYS2) build the SDK and run every
   test, including the TCP integration tests and nova-conformance against the
-  mock Bridge.
+  mock Bridge (the JSON Schema contract check runs in the MSVC job only; MSYS2
+  has no jsonschema package, so the MinGW job reports it skipped).
+- `close()` from another thread now ends a pending `receive()` of the TCP
+  transport within about 100 ms on every platform (waits are split into short
+  slices), instead of relying on `shutdown()` to wake the wait.
 
 ### Not done
 - Next improvement: on Windows, protect the stored NOVA credentials with DPAPI

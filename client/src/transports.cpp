@@ -19,6 +19,8 @@ using Clock = std::chrono::steady_clock;
 
 namespace {
 
+constexpr int kCloseCheckMs = 100;
+
 int remaining_ms(Clock::time_point deadline) {
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
     return ms < 0 ? 0 : int(ms);
@@ -83,8 +85,13 @@ public:
                 }
             }
             if (closed_ || fd_ < 0) return RecvStatus::Closed;
-            auto w = detail::wait_readable(fd_, remaining_ms(deadline));
-            if (w == detail::WaitResult::Timeout) return RecvStatus::Timeout;
+            // Short waits: close() from another thread ends this within kCloseCheckMs even where
+            // shutdown() does not wake the wait (not confirmed on Windows).
+            auto w = detail::wait_readable(fd_, std::min(remaining_ms(deadline), kCloseCheckMs));
+            if (w == detail::WaitResult::Timeout) {
+                if (remaining_ms(deadline) == 0) return RecvStatus::Timeout;
+                continue;
+            }
             long n = w == detail::WaitResult::Ready ? detail::recv_some(fd_, tmp, sizeof tmp) : -1;
             if (n <= 0) {
                 closed_ = true;
