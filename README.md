@@ -1,12 +1,37 @@
-<img src="docs/assets/logo.png" width="160">
+<p align="center"><img src="docs/assets/logo.png" alt="NOVA-SDK logo" width="160"></p>
 
 # NOVA-SDK
 
-Client SDK for the **NOVA Bridge protocol** ([docs/PROTOCOL.md](docs/PROTOCOL.md)):
-the WebSocket/JSON API that the NOVA Runtime (repository NOVA-HEN, the Bridge
-server) exposes on a console and that apps such as OrbisLink and OrbisLinkTV use.
+Client SDK for the **NOVA Bridge protocol** ([docs/PROTOCOL.md](docs/PROTOCOL.md)): the WebSocket/JSON API that the
+NOVA Runtime (repository NOVA-HEN, the Bridge server) exposes on a console, and that apps such as OrbisLink and
+OrbisLink TV use.
 
-What is in this repository:
+> **Status:** **0.1.1**, unreleased. Protocol v1 is a freeze candidate, not yet declared frozen
+> ([CHANGELOG.md](CHANGELOG.md)). Tested against its mock Bridge, and the conformance tool also against the NOVA
+> Runtime's host build; nothing has been validated on console hardware.
+
+**NOVA ecosystem:** [OrbisLink](https://github.com/NosferatuZodd7/OrbisLink) (desktop app),
+[OrbisLink TV](https://github.com/NosferatuZodd7/OrbisLinkTV) (Android TV app),
+[NOVA Runtime](https://github.com/NosferatuZodd7/NOVA-HEN) (console services payload, repository `NOVA-HEN`) and
+[NOVA-SDK](https://github.com/NosferatuZodd7/nova-sdk) (Bridge protocol and client SDK).
+How they fit together: [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
+
+## Status
+
+| Mark | Means |
+|---|---|
+| ✅ | Verified on a real console (or needs none) |
+| 🧪 | Built and covered by automated tests; not yet confirmed on a real console |
+| 🚧 | In development |
+| — | Does not apply |
+
+| Part | Mark |
+|---|---|
+| Protocol library, C++ client, C ABI, against the mock Bridge | 🧪 |
+| Conformance tool, against the mock Bridge and the NOVA Runtime's host build | 🧪 |
+| Against a NOVA Runtime on a real console | 🚧 |
+
+## Features
 
 | Component | Target | What it is |
 |---|---|---|
@@ -19,42 +44,13 @@ What is in this repository:
 | `protocol/testvectors/` | | Crypto test vectors (pairing/login proofs, session key, request MAC) for clients written without the SDK, with a Python verifier. |
 | `conformance/` | `nova-conformance` | CLI that checks any Bridge against PROTOCOL.md, one PASS/FAIL/SKIP line per check. |
 
-Status: **0.1.1, unreleased**. Protocol v1 is a freeze candidate, not yet
-declared frozen ([CHANGELOG.md](CHANGELOG.md)). The SDK is tested against its
-mock Bridge, and the conformance tool also against the NOVA Runtime's host
-build. Nothing has been validated on console hardware.
+## Requirements
 
-## Build
+- CMake ≥ 3.16 and a C++17 compiler (tested with GCC 13 and Clang 18).
+- POSIX sockets (Linux, macOS), or Winsock on Windows; the in-process transport works everywhere.
+- Optional: Python 3 with `jsonschema` (schema contract test). No other dependencies: nlohmann/json is vendored.
 
-Requirements: CMake ≥ 3.16, a C++17 compiler (tested with GCC 13 and Clang 18),
-POSIX sockets (Linux, macOS). Python 3 with `jsonschema` is optional (schema
-contract test). No other dependencies: nlohmann/json is vendored.
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNOVA_WARNINGS_AS_ERRORS=ON
-cmake --build build -j2
-ctest --test-dir build --output-on-failure
-```
-
-Options: `NOVA_BUILD_CLIENT`, `NOVA_BUILD_C_API`, `NOVA_BUILD_MOCK_BRIDGE`,
-`NOVA_BUILD_CONFORMANCE`, `NOVA_BUILD_TESTS`, `NOVA_BUILD_EXAMPLES`,
-`NOVA_INSTALL` (the last five default to ON only when this is the top-level
-project), `NOVA_WARNINGS_AS_ERRORS`.
-
-### Using it from another CMake project
-
-```cmake
-# Either vendored: tests, examples and the mock are not built in this mode
-add_subdirectory(third_party/nova-sdk)
-# or installed (cmake --install build --prefix <prefix>)
-find_package(nova-sdk 0.1 REQUIRED)
-
-target_link_libraries(my_server PRIVATE nova::protocol)  # Bridge side
-target_link_libraries(my_app PRIVATE nova::client)       # C++ client
-target_link_libraries(my_tool PRIVATE nova::c)           # C ABI
-```
-
-## Quick start
+## Usage
 
 Run the mock Bridge (prints the pairing code, as a provider does on its local output channel):
 
@@ -100,7 +96,20 @@ Apps that want one interface for whatever runs on the console use
 ([docs/PROVIDER.md](docs/PROVIDER.md)); it is app-side and adds nothing to the
 wire protocol.
 
-## Conformance tool
+### From another CMake project
+
+```cmake
+# Either vendored: tests, examples and the mock are not built in this mode
+add_subdirectory(third_party/nova-sdk)
+# or installed (cmake --install build --prefix <prefix>)
+find_package(nova-sdk 0.1 REQUIRED)
+
+target_link_libraries(my_server PRIVATE nova::protocol)  # Bridge side
+target_link_libraries(my_app PRIVATE nova::client)       # C++ client
+target_link_libraries(my_tool PRIVATE nova::c)           # C ABI
+```
+
+### Conformance tool
 
 `nova-conformance` connects to a running Bridge and checks it against
 [docs/PROTOCOL.md](docs/PROTOCOL.md): hello and version negotiation, error
@@ -129,7 +138,7 @@ passes it the code it prints and runs the tool; ctest uses it against the mock
 Bridge (`nova-mock-bridge --approve-privileged --with-unavailable-sample`, so
 the capability-rejection checks run instead of being skipped).
 
-## Security notes and limitations
+## Safety and privacy
 
 - **No TLS in protocol v1.** Requests are authenticated (HMAC session key),
   integrity-protected and replay-protected (`seq` + `mac`), but **not
@@ -149,6 +158,27 @@ the capability-rejection checks run instead of being skipped).
 - The mock Bridge is a development tool; it prints pairing codes to stdout on
   purpose (stdout is its local output channel) and keeps devices in memory only.
 
+## Building
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNOVA_WARNINGS_AS_ERRORS=ON
+cmake --build build -j2
+ctest --test-dir build --output-on-failure
+```
+
+Options: `NOVA_BUILD_CLIENT`, `NOVA_BUILD_C_API`, `NOVA_BUILD_MOCK_BRIDGE`,
+`NOVA_BUILD_CONFORMANCE`, `NOVA_BUILD_TESTS`, `NOVA_BUILD_EXAMPLES`,
+`NOVA_INSTALL` (the last five default to ON only when this is the top-level
+project), `NOVA_WARNINGS_AS_ERRORS`.
+
+## Documentation
+
+- [`docs/PROTOCOL.md`](docs/PROTOCOL.md): the Bridge protocol, v1
+- [`docs/API.md`](docs/API.md): the C++ and C API guide
+- [`docs/PROVIDER.md`](docs/PROVIDER.md): `ConsoleProvider` and `NovaProvider`, app-side
+- [`docs/COMPATIBILITY.md`](docs/COMPATIBILITY.md): the versioning policy
+- [`CHANGELOG.md`](CHANGELOG.md), [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The maintainer chose
@@ -156,5 +186,8 @@ Apache-2.0 (it was MIT up to 0.1.0) for its explicit patent grant. Apache-2.0
 code can be used by GPL-3.0 and AGPL-3.0 programs (not by GPL-2.0-only ones).
 Third-party code keeps its own license: nlohmann/json is MIT, see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-Versioning policy: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Changes:
-[CHANGELOG.md](CHANGELOG.md).
+
+## Trademarks
+
+"PlayStation", "PS4", "PS5", "DualShock", "DualSense" and "Remote Play" are trademarks of Sony Interactive
+Entertainment. This project is not affiliated with or endorsed by Sony.
