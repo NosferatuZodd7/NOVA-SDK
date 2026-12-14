@@ -13,7 +13,7 @@ OrbisLink TV use.
 **NOVA ecosystem:** [OrbisLink](https://github.com/NosferatuZodd7/OrbisLink) (desktop app),
 [OrbisLink TV](https://github.com/NosferatuZodd7/OrbisLinkTV) (Android TV app),
 [NOVA Runtime](https://github.com/NosferatuZodd7/NOVA-HEN) (console services payload, repository `NOVA-HEN`) and
-[NOVA-SDK](https://github.com/NosferatuZodd7/nova-sdk) (Bridge protocol and client SDK).
+[NOVA-SDK](https://github.com/NosferatuZodd7/NOVA-SDK) (Bridge protocol and client SDK).
 How they fit together: [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
 
 ## Status
