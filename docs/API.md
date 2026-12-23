@@ -154,7 +154,7 @@ at that moment fails with `SESSION_EXPIRED`, or with `TRANSPORT_ERROR` when it
 races the close. The client then reconnects and logs
 in the same way. A Bridge that is full answers HTTP 503: the transport error has
 `details.http_status` 503 and `details.retry_after_ms`, and the reconnect waits
-at least that long.
+at least that long (at most 300 s).
 
 ### Transports
 

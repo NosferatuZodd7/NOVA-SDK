@@ -517,9 +517,16 @@ Result<void> Client::connect(const ConnectionOptions& options) {
         return e.error();
     }
     impl_->install(*e);
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    impl_->io = std::thread([this] { impl_->io_loop(); });
-    return {};
+    {
+        std::lock_guard<std::mutex> lock(impl_->mu);
+        if (!impl_->stopping) {
+            impl_->io = std::thread([this] { impl_->io_loop(); });
+            return {};
+        }
+    }
+    // disconnect() came after open(): it found nothing to close, and no I/O thread would end the requests.
+    impl_->connection_lost(e->transport);
+    return make_error(ErrorCode::TransportError, "disconnected while connecting");
 }
 
 void Client::disconnect() {

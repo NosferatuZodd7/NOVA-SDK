@@ -14,9 +14,11 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   blocked, and `disconnect()` with it). Now nothing received prolongs it and no send waits for the peer: what the
   socket does not take is kept (at most 16 MiB, then a send fails) and sent as the peer reads; a peer that does not
   read gets the answer to its latest ping only. `disconnect()`, `~Client()` and `ITransport::close()` also end a
-  connect, a handshake and a reconnect in progress, within about 100 ms. `connect_timeout` covers all the addresses
-  of a host name together (resolving the name itself is not under it). `ITransport` keeps its interface; its contract
-  in `transport.hpp` now says all this for transports of your own. New ctest `client.limits`, with hostile servers.
+  connect, a handshake and a reconnect in progress, within about 100 ms; a `connect()` that a `disconnect()` catches
+  at its very end fails too, instead of leaving a client whose requests never end. `connect_timeout` covers all the
+  addresses of a host name together (resolving the name itself is not under it). `ITransport` keeps its interface; its
+  contract in `transport.hpp` now says all this for transports of your own. New ctest `client.limits`, with hostile
+  servers.
 - Client: `Retry-After` of an HTTP 503 is limited to 300 s; a huge value overflowed `details.retry_after_ms`.
 - nova-conformance skips a capability whose `permission_required` is a scope it does not know (PROTOCOL.md §9), in
   `system.getCapabilities` and in the login's manifest, instead of calling it malformed: an older tool goes on

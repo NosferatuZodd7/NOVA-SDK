@@ -406,6 +406,31 @@ TEST_CASE(close_during_an_inprocess_connect) {
     CHECK_EQ(server.closed, 1);
 }
 
+TEST_CASE(disconnect_as_a_connect_ends) {
+    // Another thread disconnects while the transport hands over the hello it already had: connect() must not
+    // report a connection that nothing serves, where a request would never end.
+    struct LastHello final : ITransport {
+        Client& client;
+        explicit LastHello(Client& c) : client(c) {}
+        Result<void> connect(const Endpoint&, std::chrono::milliseconds) override { return {}; }
+        bool send(const std::string&) override { return true; }
+        RecvStatus receive(std::string& out, std::chrono::milliseconds) override {
+            std::thread([this] { client.disconnect(); }).join();
+            out = event("hello", 1, {{"server_nonce", std::string(32, 'a')}, {"bridge_version", "0"},
+                                     {"protocol_versions", {"1.0"}}, {"provider", "x"}});
+            return RecvStatus::Message;
+        }
+        void close() override {}
+    };
+    Client c;
+    ConnectionOptions o;
+    o.request_timeout = kLimit;
+    o.transport_factory = [&] { return std::make_unique<LastHello>(c); };
+    CHECK_EQ(c.connect(o).code(), ErrorCode::TransportError);
+    CHECK_EQ(c.state(), ConnectionState::Disconnected);
+    CHECK(c.call("system.getInfo").wait_for(kInTime) == std::future_status::ready);
+}
+
 TEST_CASE(retry_after_is_bounded) {
     for (auto [header, ms] : {std::pair<const char*, long>{"99999999999999999999", 300000}, {"9223372036854775", 300000},
                               {"7", 7000}, {"-3", 1000}, {"soon", 1000}}) {
