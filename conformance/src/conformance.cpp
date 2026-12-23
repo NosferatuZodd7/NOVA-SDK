@@ -838,12 +838,17 @@ private:
     void capabilities_and_scopes(Session& s, const Credentials& c) {
         auto r = call(s, "system.getCapabilities");
         std::vector<proto::Capability> caps;
+        int newer = 0;
         std::string why;
         if (!r.ok()) why = r.describe();
         else if (!r.resp.result.is_object() || !r.resp.result.contains("capabilities") || !r.resp.result["capabilities"].is_array())
             why = "result must be {capabilities:[...]}";
         else
             for (const auto& j : r.resp.result["capabilities"]) {
+                if (proto::needs_unknown_scope(j)) {  // PROTOCOL.md 9: from a newer minor, skipped
+                    ++newer;
+                    continue;
+                }
                 auto cap = proto::capability_from_json(j);
                 if (!cap) {
                     why = "malformed capability: " + j.dump().substr(0, 160);
@@ -851,7 +856,8 @@ private:
                 }
                 caps.push_back(*cap);
             }
-        expect("capabilities.manifest", why.empty(), why, std::to_string(caps.size()) + " capabilities");
+        expect("capabilities.manifest", why.empty(), why, std::to_string(caps.size()) + " capabilities" +
+                                                               (newer ? ", " + std::to_string(newer) + " skipped (scope unknown to this tool)" : ""));
         if (!why.empty()) return;
         caps_ = caps;
 
@@ -868,7 +874,8 @@ private:
         std::set<std::string> a, b;
         for (const auto& cap : caps) a.insert(cap.id);
         if (login_manifest_.is_array())
-            for (const auto& j : login_manifest_) b.insert(j.value("id", ""));
+            for (const auto& j : login_manifest_)
+                if (!proto::needs_unknown_scope(j)) b.insert(j.value("id", ""));
         expect("capabilities.login_manifest_matches", a == b, "login manifest ids differ from system.getCapabilities");
 
         // Methods whose capability is unsupported / unavailable must say so (never a fake success).
@@ -1562,15 +1569,24 @@ private:
             if (!rr.is_error(proto::ErrorCode::InvalidRequest)) wrong.push_back(p.dump() + " -> " + rr.describe());
         }
         expect("notify.params", wrong.empty(), "expected INVALID_REQUEST: " + join(wrong));
+        // Text that looks private (PROTOCOL.md 10.3). A Bridge from before that rule shows it: no failure, and one notice used.
+        auto priv = call(*s, "console.notify", {{"text", "nova-conformance 192.0.2.10"}});
+        if (priv.ok()) add("notify.private", Status::Skip, "the Bridge does not refuse a text that looks private (from before that rule?)");
+        else
+            expect("notify.private", priv.is_error(proto::ErrorCode::InvalidRequest) && priv.describe().find("192.0.2.10") == std::string::npos,
+                   "expected INVALID_REQUEST that does not repeat the text, got " + priv.describe());
         auto r = call(*s, "console.notify", {{"text", "nova-conformance test notice"}});
+        // Other devices, or an earlier run, may have used up the console's minute: that is the limit at work, not a failure.
+        if (r.rate_limited_with_retry_after())
+            return add("notify.send", Status::Skip, "RATE_LIMITED: this console has shown its notices for this minute; run again after it");
         if (r.is_error(proto::ErrorCode::CapabilityUnavailable))
             return add("notify.send", Status::Pass, "CAPABILITY_UNAVAILABLE (no screen now); rate limit not checked");
         expect("notify.send", r.ok() && r.resp.result.is_object() && r.resp.result.empty(),
                "expected {}, got " + (r.ok() ? r.resp.result.dump() : r.describe()), "one notice shown on the console");
         if (!o_.limits) return;
-        // At most 3 per device in 30 s (PROTOCOL.md 10.3): one was sent, the 4th within the window is refused.
+        // At most 3 per device in 60 s (PROTOCOL.md 10.3; the console's own limit may come sooner): one was sent, the 4th is refused.
         Reply last;
-        for (int i = 0; i < 4 && !last.is_error(proto::ErrorCode::RateLimited); ++i)
+        for (int i = 0; i < static_cast<int>(proto::kMaxNoticesPerDevice) && !last.is_error(proto::ErrorCode::RateLimited); ++i)
             last = call(*s, "console.notify", {{"text", "nova-conformance rate check"}});
         expect("notify.rate_limit", last.rate_limited_with_retry_after(), "expected RATE_LIMITED with retry_after_ms, got " + last.describe());
     }

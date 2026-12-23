@@ -32,6 +32,8 @@ struct Capability {
 
 nlohmann::json to_json(const Capability& c);
 std::optional<Capability> capability_from_json(const nlohmann::json& j);
+// A capability that is well formed but for a permission_required from a newer minor: a client skips it (PROTOCOL.md §9).
+bool needs_unknown_scope(const nlohmann::json& j);
 
 enum class JobState { Queued, Running, Completed, Failed, Cancelled };
 std::string_view to_string(JobState s);

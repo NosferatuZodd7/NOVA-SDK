@@ -36,7 +36,8 @@ void usage() {
         "  --session-ttl-ms N     session lifetime (default 3600000; short values test expiry)\n"
         "  --max-connections N    concurrent connections before HTTP 503 (default 32, 8..64)\n"
         "  --with-unavailable-sample  report telemetry.metrics as unsupported and games.library as\n"
-        "                         unavailable (to test CAPABILITY_UNSUPPORTED/UNAVAILABLE handling)\n"
+        "                         unavailable (to test CAPABILITY_UNSUPPORTED/UNAVAILABLE handling), and add\n"
+        "                         a capability that needs a made-up scope (clients skip it)\n"
         "  --quiet                no log lines\n"
         "This is a development mock. It does not talk to any console.");
 }

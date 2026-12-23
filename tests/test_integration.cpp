@@ -1388,4 +1388,40 @@ TEST_CASE(nova_error_mapping) {
     CHECK(!provider::capability_from_string("power").has_value());
 }
 
+// Draft 1.2 console.notify (PROTOCOL.md 10.3): 3 per device and 6 per console in 60 s, whatever connects or pairs again.
+TEST_CASE(console_notify_limits_and_private_text) {
+    std::mutex mu;
+    std::vector<std::string> screen;
+    auto cfg = Env::config();
+    cfg.on_notice = [&](const std::string& shown) {
+        std::lock_guard<std::mutex> lock(mu);
+        screen.push_back(shown);
+    };
+    Env env(std::move(cfg));
+    auto device = [&](const char* name) { return env.bridge.add_device(name, ClientKind::Tv, ScopeSet{Scope::ReadSystem, Scope::NotifyConsole}); };
+    auto notify = [&](const DeviceCredentials& creds, const std::string& text) {  // a new connection each time
+        Client c;
+        REQUIRE(c.connect(env.options(creds)));
+        return await(c.call("console.notify", {{"text", text}}));
+    };
+    CHECK(notify(env.tv(), "hi").code() == ErrorCode::PermissionDenied);
+    const auto a = device("a"), b = device("PC 192.0.2.10");  // b's name looks private: left out, not a refusal
+    for (const char* text : {"from 192.0.2.10", "Code 123456", "/data/a.pkg", "\n"}) {
+        auto r = notify(a, text);
+        CHECK(r.code() == ErrorCode::InvalidRequest);
+        CHECK(r.error().message.find(text) == std::string::npos);
+    }
+    for (int i = 0; i < 3; ++i) CHECK(notify(a, "100%s %n").ok());
+    auto over = notify(a, "four");
+    CHECK(over.code() == ErrorCode::RateLimited);
+    const auto wait = over.error().details.value("retry_after_ms", 0);
+    CHECK(wait > 50'000 && wait <= 60'000);
+    for (int i = 0; i < 3; ++i) CHECK(notify(b, "ok").ok());
+    CHECK(notify(device("a"), "seven").code() == ErrorCode::RateLimited);  // paired anew: the console's count stays
+    std::lock_guard<std::mutex> lock(mu);
+    REQUIRE(screen.size() == 6u);
+    CHECK_EQ(screen[0], "NOVA (a): 100%s %n");
+    CHECK_EQ(screen[5], "NOVA: ok");
+}
+
 NOVA_TEST_MAIN()

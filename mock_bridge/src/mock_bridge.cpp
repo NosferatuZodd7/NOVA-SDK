@@ -101,7 +101,6 @@ struct MockBridge::Impl {
     struct Device {
         std::string id, secret, name, kind, paired_at;
         ScopeSet scopes;
-        std::deque<Clock::time_point> notices;  // console.notify times in the last 30 s (draft 1.2)
         Clock::time_point probed;               // last discovery.probe (draft 1.2)
     };
     struct Conn {
@@ -144,6 +143,8 @@ struct MockBridge::Impl {
     std::map<std::uint64_t, Conn> conns;
     std::uint64_t next_conn = 1;
     std::map<std::string, Device> devices;
+    // console.notify calls in the last kNoticeWindowMs (draft 1.2): of the whole console, so that a new pairing does not reset them.
+    std::deque<std::pair<Clock::time_point, std::string>> notices;
     std::optional<Pairing> pairing;
     std::map<std::string, JobRec> jobs;
     std::deque<std::string> job_order;  // oldest first, for the jobs.list bound (PROTOCOL.md Appendix B)
@@ -199,6 +200,11 @@ struct MockBridge::Impl {
             if (!c.contains("provider")) c["provider"] = provider_id;
             if (!proto::capability_from_json(c)) throw std::runtime_error("mock bridge: malformed capability " + c.dump());
         }
+        if (cfg.unavailable_sample)  // from a made-up newer minor: clients skip it (PROTOCOL.md 9)
+            caps_fixture["capabilities"].push_back({{"id", "future.sample"}, {"supported", true}, {"available", true},
+                                                    {"permission_required", "FUTURE_SCOPE"}, {"granted", false},
+                                                    {"provider", provider_id}, {"platforms", json::array()},
+                                                    {"limitations", {"sample state from --with-unavailable-sample"}}, {"version", "1.9"}});
         if (profiles.is_object() && profiles.contains("active_profile") && profiles["active_profile"].is_string())
             active_profile = profiles["active_profile"].get<std::string>();
         auto ensure = [](json& j, const char* key) {
@@ -271,20 +277,27 @@ struct MockBridge::Impl {
         for (const auto& n : names) items.push_back(files_entry(root, n));
         return make_page(items, off, lim);
     }
-    // console.notify (draft 1.2, PROTOCOL.md 10.3): params, then at most 3 notices per device in 30 s.
+    // console.notify (draft 1.2, PROTOCOL.md 10.3): params, then the device's and the console's limits.
     json console_notify(const Conn& c, const proto::Request& req) {
         const std::string text = param_str(req, "text", proto::kMaxNoticeLength);
         auto d = devices.find(c.device_id);
         if (d == devices.end()) throw Fail(ErrorCode::Unauthenticated, "device no longer paired");
         auto shown = proto::notice_text(d->second.name, text);
-        if (!shown) throw Fail(ErrorCode::InvalidRequest, "text has nothing displayable");
-        auto& times = d->second.notices;
-        while (!times.empty() && Clock::now() - times.front() >= std::chrono::seconds(30)) times.pop_front();
-        if (cfg.rate_limits && times.size() >= 3) {
-            auto left = std::chrono::duration_cast<std::chrono::milliseconds>(times.front() + std::chrono::seconds(30) - Clock::now());
-            throw Fail(ErrorCode::RateLimited, "too many notices from this device", {{"retry_after_ms", std::max<long long>(1, left.count())}});
+        if (!shown) throw Fail(ErrorCode::InvalidRequest, "text has nothing displayable or looks private (PROTOCOL.md 10.3)");
+        const auto now = Clock::now();
+        const std::chrono::milliseconds window(proto::kNoticeWindowMs);
+        while (!notices.empty() && now - notices.front().first >= window) notices.pop_front();
+        std::size_t own = 0;
+        auto free_at = now;
+        if (notices.size() >= proto::kMaxNoticesPerConsole) free_at = notices.front().first + window;
+        for (auto it = notices.rbegin(); it != notices.rend(); ++it)
+            if (it->second == c.device_id && ++own == proto::kMaxNoticesPerDevice) free_at = std::max(free_at, it->first + window);
+        if (cfg.rate_limits && free_at > now) {
+            auto left = std::chrono::duration_cast<std::chrono::milliseconds>(free_at - now);
+            throw Fail(ErrorCode::RateLimited, "too many notices from this device or on this console",
+                       {{"retry_after_ms", std::max<long long>(1, left.count())}});
         }
-        times.push_back(Clock::now());
+        if (cfg.rate_limits) notices.emplace_back(now, c.device_id);
         if (cfg.on_notice) cfg.on_notice(*shown);
         log("notice shown for device " + c.device_id);
         return json::object();
@@ -873,7 +886,7 @@ struct MockBridge::Impl {
             throw Fail(ErrorCode::Unauthenticated, "wrong pairing code");
         }
         Device d{"dev-" + proto::random_hex(8), proto::generate_device_secret(), pairing->client_name, pairing->kind,
-                 proto::now_timestamp(), pairing->scopes, {}, {}};
+                 proto::now_timestamp(), pairing->scopes, {}};
         end_pairing(cid, c);
         devices[d.id] = d;
         log("device paired: " + d.id);
@@ -1119,7 +1132,7 @@ void MockBridge::stop() {
 DeviceCredentials MockBridge::add_device(const std::string& client_name, ClientKind kind, ScopeSet scopes) {
     std::lock_guard<std::mutex> lock(impl_->mu);
     Impl::Device d{"dev-" + proto::random_hex(8), proto::generate_device_secret(), client_name,
-                   std::string(proto::to_string(kind)), proto::now_timestamp(), scopes, {}, {}};
+                   std::string(proto::to_string(kind)), proto::now_timestamp(), scopes, {}};
     impl_->devices[d.id] = d;
     return {d.id, d.secret};
 }

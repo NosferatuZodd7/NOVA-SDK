@@ -236,6 +236,7 @@ TEST_CASE(draft_1_2_console_notify) {
         if (c["shown"].is_null()) CHECK(!got.has_value());
         else CHECK(got && *got == c["shown"].get<std::string>());
     }
+    for (const char* bad : {"\xff", "ok\xc3", "\xed\xa0\x80", "\xc0\xaf"}) CHECK(!notice_text("app", bad).has_value());  // not UTF-8
 }
 
 // Draft 1.2 (PROTOCOL.md 10.5): READ_DISCOVERY is opt-in; values follow protocol/testvectors/redact-v1.json.
@@ -310,8 +311,12 @@ TEST_CASE(capability_and_job_json) {
     CHECK(back->platforms == c.platforms);
     j["permission_required"] = nullptr;
     CHECK(!capability_from_json(j)->permission_required.has_value());
+    CHECK(!needs_unknown_scope(j));
     j["permission_required"] = "NOPE";
     CHECK(!capability_from_json(j).has_value());
+    CHECK(needs_unknown_scope(j));  // PROTOCOL.md 9: skipped, not malformed
+    j["supported"] = "yes";
+    CHECK(!needs_unknown_scope(j));  // malformed whatever its scope
 
     Job job;
     job.job_id = "job-1";

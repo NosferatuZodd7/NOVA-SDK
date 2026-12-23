@@ -103,9 +103,15 @@ std::string display_safe(std::string_view s);
 // over 255 bytes, no backslash and no character display_safe() removes. Input is valid UTF-8.
 bool is_valid_files_path(std::string_view p);
 // Draft 1.2 (PROTOCOL.md §10.3): what console.notify shows, "NOVA (<client_name>): <text>". Both parts go
-// through display_safe() and the text loses leading and trailing spaces. nullopt when `text` is over
-// kMaxNoticeLength code points before cleaning, or nothing displayable remains. Inputs are valid UTF-8.
+// through display_safe() and the text loses leading and trailing spaces. nullopt when `text` is not valid UTF-8,
+// is over kMaxNoticeLength code points before cleaning, leaves nothing displayable, or looks private once
+// cleaned: redact_evidence() would change it, or it has a run of exactly six digits (a pairing code). A name that
+// looks private in the same way, or leaves nothing displayable, is left out ("NOVA: <text>"), never a refusal.
 constexpr std::size_t kMaxNoticeLength = 120;
+// The provider's limits on console.notify, counted over any kNoticeWindowMs.
+constexpr std::size_t kMaxNoticesPerDevice = 3;
+constexpr std::size_t kMaxNoticesPerConsole = 6;
+constexpr std::int64_t kNoticeWindowMs = 60'000;
 std::optional<std::string> notice_text(std::string_view client_name, std::string_view text);
 // Draft 1.2 (PROTOCOL.md §10.5): a discovery value made safe to leave the console. display_safe(), then
 // "user@host" (<account>), MAC, IPv4 and IPv6 addresses, absolute paths, hex runs of 16+ and words of 10+

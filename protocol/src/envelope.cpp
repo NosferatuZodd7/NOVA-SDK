@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <utility>
 #include <vector>
 
 #include "nova/protocol/websocket.hpp"
@@ -78,15 +79,6 @@ std::string display_safe(std::string_view s) {
         i += len;
     }
     return out;
-}
-
-std::optional<std::string> notice_text(std::string_view client_name, std::string_view text) {
-    if (utf8_length(text) > kMaxNoticeLength) return std::nullopt;
-    std::string t = display_safe(text);
-    const auto first = t.find_first_not_of(' ');
-    if (first == std::string::npos) return std::nullopt;
-    t = t.substr(first, t.find_last_not_of(' ') - first + 1);
-    return "NOVA (" + display_safe(client_name) + "): " + t;
 }
 
 namespace {
@@ -243,6 +235,17 @@ std::string redact_v1(const std::string& in) {
     return s;
 }
 
+// PROTOCOL.md §10.3: redaction v1 would change it, or it has a run of exactly six digits (a pairing code).
+bool looks_private(const std::string& s) {
+    if (redact_v1(s) != s) return true;
+    std::size_t digits = 0;
+    for (std::size_t i = 0; i <= s.size(); ++i) {
+        if (i < s.size() && is_digit(s[i])) ++digits;
+        else if (std::exchange(digits, 0) == 6) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 std::optional<std::string> redact_evidence(std::string_view raw) {
@@ -252,6 +255,18 @@ std::optional<std::string> redact_evidence(std::string_view raw) {
     for (; i < s.size(); ++i)
         if ((static_cast<unsigned char>(s[i]) & 0xC0) != 0x80 && cps++ == kMaxEvidenceLength) break;
     return s.substr(0, i);
+}
+
+std::optional<std::string> notice_text(std::string_view client_name, std::string_view text) {
+    if (!ws::is_valid_utf8(text) || utf8_length(text) > kMaxNoticeLength) return std::nullopt;
+    std::string t = display_safe(text);
+    const auto first = t.find_first_not_of(' ');
+    if (first == std::string::npos) return std::nullopt;
+    t = t.substr(first, t.find_last_not_of(' ') - first + 1);
+    if (looks_private(t)) return std::nullopt;
+    const std::string name = display_safe(client_name);
+    if (name.find_first_not_of(' ') == std::string::npos || looks_private(name)) return "NOVA: " + t;
+    return "NOVA (" + name + "): " + t;
 }
 
 std::string redact_log_line(std::string_view raw) { return redact_evidence(raw).value_or("<withheld>"); }

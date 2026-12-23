@@ -681,19 +681,41 @@ needs no approval, but it is opt-in: `NOTIFY_CONSOLE` is in no default.
 
 - `console.notify {text}` → `{}`. `text` is 1..120 code points (counted
   before cleaning).
-- The provider shows exactly `NOVA (<client_name>): <text>`: both parts made
+- The provider shows exactly `NOVA (<client_name>): <text>`, or
+  `NOVA: <text>` when the name is left out (below): both parts made
   display-safe (§4.2), the text without leading or trailing spaces
   (U+0020). A text with nothing displayable left → `INVALID_REQUEST`.
-  `protocol/testvectors/notice-v1.json` has the cases (NOVA-SDK:
-  `nova::protocol::notice_text`); the prefix keeps a client's text apart from
-  the system's own messages and from the pairing code.
-- At most 3 notices per device in any 30 s. The next one, or one while the
+- The text is data: a provider never uses it as a format string, on the
+  console or in a log. `%s` is shown as `%s`.
+- Nothing private: the text made as above → `INVALID_REQUEST` when redaction
+  `v1` (§10.5) would change it (an account, a MAC, IPv4 or IPv6 address, a
+  path, a long hexadecimal run, a serial-like word) or when it has a run of
+  exactly six ASCII digits (a pairing code). It is a floor, not a reason to
+  send such text and see. The error never repeats the text; a provider's log
+  keeps its length only.
+- The same check applies to the display-safe `client_name`. A name that does
+  not pass it, or has nothing displayable left (empty, or only U+0020), is
+  left out whole; the notice is never refused because of the name, and the
+  result does not say that it was left out. Any other name is shown as it is,
+  `(`, `)` and `:` included ("Living room (TV)"): the prefix is a label, not
+  something to parse, and it is the name the user saw when pairing.
+- `protocol/testvectors/notice-v1.json` has the cases (NOVA-SDK:
+  `nova::protocol::notice_text`); the `NOVA (` or `NOVA: ` at the start,
+  which no client can change, keeps a client's text apart from the system's
+  own messages and from the pairing code.
+- At most 3 notices per device and 6 for the whole console in any 60 s,
+  counted by the provider; a new connection, forgetting a device or pairing
+  it again does not reset the console's count. The next one, or one while the
   provider is still handing the previous one to the console, →
-  `RATE_LIMITED` with `details.retry_after_ms`, after every other check.
-- `{}` means the provider accepted the notice and handed it to the console's
-  notification call. There is no delivery acknowledgement: whether it shows
-  (during a game, with notifications silenced) is up to the console. A
-  provider with no screen now answers `CAPABILITY_UNAVAILABLE`.
+  `RATE_LIMITED` with `details.retry_after_ms`, after every other check. A
+  notice that was refused, or that the console's call returned an error for,
+  does not count.
+- `{}` means the provider accepted the notice and the console's notification
+  call returned no error. A call that returns one, or does not return in a
+  few seconds, → `BACKEND_ERROR`; the provider goes on, and can still show
+  its own messages (the pairing code). There is no delivery acknowledgement:
+  whether it shows (during a game, with notifications silenced) is up to the
+  console. A provider with no screen now answers `CAPABILITY_UNAVAILABLE`.
 - Never a confirmation: a notice returns no answer from the person at the
   console. It is visible to anyone watching the screen, Remote Play or a
   broadcast, so clients put nothing private in it.

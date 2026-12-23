@@ -9,6 +9,10 @@ All notable changes to this project are documented here. The format follows
 The contract text changed (PROTOCOL.md), hence the version bump.
 
 ### Fixed
+- nova-conformance skips a capability whose `permission_required` is a scope it does not know (PROTOCOL.md §9), in
+  `system.getCapabilities` and in the login's manifest, instead of calling it malformed: an older tool goes on
+  working with a newer Bridge. The rule is now `nova::protocol::needs_unknown_scope`, used by the client too; the
+  mock's `--with-unavailable-sample` adds such a capability (`future.sample`, a made-up scope).
 - `nova::protocol::redact_evidence` no longer uses `std::regex`: MSVC's engine gave up on 1024-code-point inputs
   (`error_complexity`), and a backtracking engine is a time and stack risk on a console. Each of the eight
   patterns of redaction v1 is now a hand-written scanner, linear in the input, with exactly the regex result;
@@ -31,11 +35,19 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   (`internal`, `external`, `usb0`..`usb7`), never a path. Capability `storage.space`, scope `READ_TELEMETRY` (a
   default, so no new pairing). An absent disk is `available: false` with no number; `internal` is never absent
   (`CAPABILITY_UNAVAILABLE`; an `available: false` for it is `PROTOCOL_ERROR`). A drive that does not answer costs its
-  own requests 2 s and delays no other disk. NOVA-SDK:
-  `nova::protocol::kDiskNames`, `is_valid_disk_name`; client `storage().get_space(disk)` → `DiskSpace` (another
-  name is not sent; an answer for another disk, or with impossible numbers, is `PROTOCOL_ERROR`). Mock Bridge:
-  `fixtures/disks.json`, `MockBridge::set_disks`. Conformance: `space.unsupported` or `space.needs_login`,
-  `space.params`, `space.disks`. Schemas updated.
+  own requests 2 s and delays no other disk. NOVA-SDK: `nova::protocol::kDiskNames`, `is_valid_disk_name`; client
+  `storage().get_space(disk)` → `DiskSpace` (another name is not sent; an answer for another disk, or with impossible
+  numbers, is `PROTOCOL_ERROR`). Mock Bridge: `fixtures/disks.json`, `MockBridge::set_disks`. Conformance:
+  `space.unsupported` or `space.needs_login`, `space.params`, `space.disks`. Schemas updated.
+- `console.notify` is stricter (PROTOCOL.md §10.3). At most 3 notices per device **and 6 for the whole console** in
+  any **60 s** (was 3 per device in 30 s), counted by the provider and not reset by a new connection or pairing. A
+  text that looks private is `INVALID_REQUEST`: redaction v1 (§10.5) would change it, or it has a run of exactly six
+  digits. A `client_name` that looks private in the same way, or has nothing displayable, is left out and the notice is
+  shown as `NOVA: <text>`; it is never refused for its name. A console call that fails or does not return is
+  `BACKEND_ERROR`. `nova::protocol::notice_text` has the text rule (`notice-v1.json` has 28 more cases,
+  `verify_notice.py` recomputes them) and `kMaxNoticesPerDevice`, `kMaxNoticesPerConsole` and `kNoticeWindowMs` the
+  limits; the mock Bridge follows both. nova-conformance: new `notify.private` (Skip on a Bridge from before the
+  rule), and `notify.send` is a Skip, not a failure, when the console's minute is already used up.
 - `klog.read` lines may be redacted (PROTOCOL.md §10.2): a provider that sends `redaction: "v1"` runs each line
   through redaction v1 (§10.5) before it keeps it, a line over 1024 code points becomes `<withheld>`, and it keeps
   at most 2000 lines, answers under 256 KiB and reconnects to the activator's service at most every 5 s.
