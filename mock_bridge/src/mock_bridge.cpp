@@ -197,6 +197,11 @@ struct MockBridge::Impl {
             if (!c.contains("provider")) c["provider"] = provider_id;
             if (!proto::capability_from_json(c)) throw std::runtime_error("mock bridge: malformed capability " + c.dump());
         }
+        if (cfg.unavailable_sample)  // from a made-up newer minor: clients skip it (PROTOCOL.md 9)
+            caps_fixture["capabilities"].push_back({{"id", "future.sample"}, {"supported", true}, {"available", true},
+                                                    {"permission_required", "FUTURE_SCOPE"}, {"granted", false},
+                                                    {"provider", provider_id}, {"platforms", json::array()},
+                                                    {"limitations", {"sample state from --with-unavailable-sample"}}, {"version", "1.9"}});
         if (profiles.is_object() && profiles.contains("active_profile") && profiles["active_profile"].is_string())
             active_profile = profiles["active_profile"].get<std::string>();
         auto ensure = [](json& j, const char* key) {

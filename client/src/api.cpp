@@ -47,14 +47,8 @@ std::vector<Capability> parse_capabilities(const json& j) {
     const json& arr = j.is_object() ? j.at("capabilities") : j;
     std::vector<Capability> out;
     for (const auto& c : arr) {
+        if (protocol::needs_unknown_scope(c)) continue;  // PROTOCOL.md 9: this client cannot use it
         auto cap = protocol::capability_from_json(c);
-        // PROTOCOL.md 9: a capability that needs a scope from a newer minor is skipped (this client cannot use it).
-        if (!cap && c.is_object() && c.contains("permission_required") && c["permission_required"].is_string() &&
-            !protocol::scope_from_string(c["permission_required"].get<std::string>())) {
-            auto known = c;
-            known["permission_required"] = nullptr;
-            if (protocol::capability_from_json(known)) continue;
-        }
         if (!cap) throw std::runtime_error("malformed capability");
         out.push_back(std::move(*cap));
     }

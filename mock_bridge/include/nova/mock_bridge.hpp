@@ -36,7 +36,8 @@ struct MockBridgeConfig {
     // is the approval. Off by default.
     bool screen_approval = false;
     // Testing aid, off by default: report telemetry.metrics as unsupported and games.library as supported but
-    // unavailable, so clients and nova-conformance can exercise CAPABILITY_UNSUPPORTED / CAPABILITY_UNAVAILABLE.
+    // unavailable, so clients and nova-conformance can exercise CAPABILITY_UNSUPPORTED / CAPABILITY_UNAVAILABLE,
+    // and add a capability that needs a made-up scope, which they skip (PROTOCOL.md 9).
     bool unavailable_sample = false;
     std::chrono::milliseconds job_step_interval = 100ms;
     int job_steps = 4;  // progress events per job

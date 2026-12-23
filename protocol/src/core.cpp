@@ -240,6 +240,15 @@ std::optional<Capability> capability_from_json(const json& j) {
     return c;
 }
 
+bool needs_unknown_scope(const json& j) {
+    if (!j.is_object() || !j.contains("permission_required") || !j["permission_required"].is_string() ||
+        scope_from_string(j["permission_required"].get<std::string>()))
+        return false;
+    json known = j;
+    known["permission_required"] = nullptr;
+    return capability_from_json(known).has_value();
+}
+
 // ---------------------------------------------------------------- jobs
 
 namespace {

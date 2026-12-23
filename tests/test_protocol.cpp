@@ -296,8 +296,12 @@ TEST_CASE(capability_and_job_json) {
     CHECK(back->platforms == c.platforms);
     j["permission_required"] = nullptr;
     CHECK(!capability_from_json(j)->permission_required.has_value());
+    CHECK(!needs_unknown_scope(j));
     j["permission_required"] = "NOPE";
     CHECK(!capability_from_json(j).has_value());
+    CHECK(needs_unknown_scope(j));  // PROTOCOL.md 9: skipped, not malformed
+    j["supported"] = "yes";
+    CHECK(!needs_unknown_scope(j));  // malformed whatever its scope
 
     Job job;
     job.job_id = "job-1";

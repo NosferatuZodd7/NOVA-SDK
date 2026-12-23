@@ -836,12 +836,17 @@ private:
     void capabilities_and_scopes(Session& s, const Credentials& c) {
         auto r = call(s, "system.getCapabilities");
         std::vector<proto::Capability> caps;
+        int newer = 0;
         std::string why;
         if (!r.ok()) why = r.describe();
         else if (!r.resp.result.is_object() || !r.resp.result.contains("capabilities") || !r.resp.result["capabilities"].is_array())
             why = "result must be {capabilities:[...]}";
         else
             for (const auto& j : r.resp.result["capabilities"]) {
+                if (proto::needs_unknown_scope(j)) {  // PROTOCOL.md 9: from a newer minor, skipped
+                    ++newer;
+                    continue;
+                }
                 auto cap = proto::capability_from_json(j);
                 if (!cap) {
                     why = "malformed capability: " + j.dump().substr(0, 160);
@@ -849,7 +854,8 @@ private:
                 }
                 caps.push_back(*cap);
             }
-        expect("capabilities.manifest", why.empty(), why, std::to_string(caps.size()) + " capabilities");
+        expect("capabilities.manifest", why.empty(), why, std::to_string(caps.size()) + " capabilities" +
+                                                               (newer ? ", " + std::to_string(newer) + " skipped (scope unknown to this tool)" : ""));
         if (!why.empty()) return;
         caps_ = caps;
 
@@ -866,7 +872,8 @@ private:
         std::set<std::string> a, b;
         for (const auto& cap : caps) a.insert(cap.id);
         if (login_manifest_.is_array())
-            for (const auto& j : login_manifest_) b.insert(j.value("id", ""));
+            for (const auto& j : login_manifest_)
+                if (!proto::needs_unknown_scope(j)) b.insert(j.value("id", ""));
         expect("capabilities.login_manifest_matches", a == b, "login manifest ids differ from system.getCapabilities");
 
         // Methods whose capability is unsupported / unavailable must say so (never a fake success).

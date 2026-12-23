@@ -9,6 +9,10 @@ All notable changes to this project are documented here. The format follows
 The contract text changed (PROTOCOL.md), hence the version bump.
 
 ### Fixed
+- nova-conformance skips a capability whose `permission_required` is a scope it does not know (PROTOCOL.md §9), in
+  `system.getCapabilities` and in the login's manifest, instead of calling it malformed: an older tool goes on
+  working with a newer Bridge. The rule is now `nova::protocol::needs_unknown_scope`, used by the client too; the
+  mock's `--with-unavailable-sample` adds such a capability (`future.sample`, a made-up scope).
 - `nova::protocol::redact_evidence` no longer uses `std::regex`: MSVC's engine gave up on 1024-code-point inputs
   (`error_complexity`), and a backtracking engine is a time and stack risk on a console. Each of the eight
   patterns of redaction v1 is now a hand-written scanner, linear in the input, with exactly the regex result;
