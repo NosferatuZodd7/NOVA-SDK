@@ -1567,15 +1567,24 @@ private:
             if (!rr.is_error(proto::ErrorCode::InvalidRequest)) wrong.push_back(p.dump() + " -> " + rr.describe());
         }
         expect("notify.params", wrong.empty(), "expected INVALID_REQUEST: " + join(wrong));
+        // Text that looks private (PROTOCOL.md 10.3). A Bridge from before that rule shows it: no failure, and one notice used.
+        auto priv = call(*s, "console.notify", {{"text", "nova-conformance 192.0.2.10"}});
+        if (priv.ok()) add("notify.private", Status::Skip, "the Bridge does not refuse a text that looks private (from before that rule?)");
+        else
+            expect("notify.private", priv.is_error(proto::ErrorCode::InvalidRequest) && priv.describe().find("192.0.2.10") == std::string::npos,
+                   "expected INVALID_REQUEST that does not repeat the text, got " + priv.describe());
         auto r = call(*s, "console.notify", {{"text", "nova-conformance test notice"}});
+        // Other devices, or an earlier run, may have used up the console's minute: that is the limit at work, not a failure.
+        if (r.rate_limited_with_retry_after())
+            return add("notify.send", Status::Skip, "RATE_LIMITED: this console has shown its notices for this minute; run again after it");
         if (r.is_error(proto::ErrorCode::CapabilityUnavailable))
             return add("notify.send", Status::Pass, "CAPABILITY_UNAVAILABLE (no screen now); rate limit not checked");
         expect("notify.send", r.ok() && r.resp.result.is_object() && r.resp.result.empty(),
                "expected {}, got " + (r.ok() ? r.resp.result.dump() : r.describe()), "one notice shown on the console");
         if (!o_.limits) return;
-        // At most 3 per device in 30 s (PROTOCOL.md 10.3): one was sent, the 4th within the window is refused.
+        // At most 3 per device in 60 s (PROTOCOL.md 10.3; the console's own limit may come sooner): one was sent, the 4th is refused.
         Reply last;
-        for (int i = 0; i < 4 && !last.is_error(proto::ErrorCode::RateLimited); ++i)
+        for (int i = 0; i < static_cast<int>(proto::kMaxNoticesPerDevice) && !last.is_error(proto::ErrorCode::RateLimited); ++i)
             last = call(*s, "console.notify", {{"text", "nova-conformance rate check"}});
         expect("notify.rate_limit", last.rate_limited_with_retry_after(), "expected RATE_LIMITED with retry_after_ms, got " + last.describe());
     }

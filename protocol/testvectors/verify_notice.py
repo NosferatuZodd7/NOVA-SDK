@@ -6,7 +6,13 @@ with Python's standard library only, independently of NOVA-SDK.
 Usage: verify_notice.py <notice-v1.json>
 """
 import json
+import re
+import runpy
 import sys
+from pathlib import Path
+
+# Redaction v1 (PROTOCOL.md 10.5) as verify_redact.py has it.
+RULES = runpy.run_path(str(Path(__file__).with_name("verify_redact.py")))["RULES"]
 
 
 def display_safe(s: str) -> str:
@@ -18,11 +24,17 @@ def display_safe(s: str) -> str:
     return "".join(ch for ch in s if not drop(ch))
 
 
+def looks_private(t: str) -> bool:
+    """Redaction v1 would change it, or it has a run of exactly six ASCII digits (a pairing code)."""
+    return (any(re.search(pattern, t, re.ASCII) for pattern, _ in RULES)
+            or re.search(r"(?<![0-9])[0-9]{6}(?![0-9])", t) is not None)
+
+
 def shown(name: str, text: str, limit: int):
     if len(text) > limit:
         return None
     t = display_safe(text).strip(" ")
-    return f"NOVA ({display_safe(name)}): {t}" if t else None
+    return f"NOVA ({display_safe(name)}): {t}" if t and not looks_private(t) else None
 
 
 def main() -> int:

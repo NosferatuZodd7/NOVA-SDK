@@ -424,7 +424,7 @@
       "limitations": [
         "draft 1.2: not released, needs hardware test",
         "plain text toast, prefixed with NOVA and the client name; no delivery acknowledgement",
-        "at most 3 notices per device in 30 s",
+        "at most 3 notices per device and 6 per console in 60 s; a text that looks private is refused",
         "simulated: printed by nova-mock-bridge, shown on no screen"
       ],
       "version": "1.2"

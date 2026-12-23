@@ -31,6 +31,14 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   `cryptography` package when it is installed.
 
 ### Added (draft 1.2, not released, needs hardware test)
+- `console.notify` is stricter (PROTOCOL.md §10.3). At most 3 notices per device **and 6 for the whole console** in
+  any **60 s** (was 3 per device in 30 s), counted by the provider and not reset by a new connection or pairing. A
+  text that looks private is `INVALID_REQUEST`: redaction v1 (§10.5) would change it, or it has a run of exactly six
+  digits. A console call that fails or does not return is `BACKEND_ERROR`. `nova::protocol::notice_text` has the
+  text rule (`notice-v1.json` has 17 more cases, `verify_notice.py` recomputes them) and `kMaxNoticesPerDevice`,
+  `kMaxNoticesPerConsole` and `kNoticeWindowMs` the limits; the mock Bridge follows both. nova-conformance: new
+  `notify.private` (Skip on a Bridge from before the rule), and `notify.send` is a Skip, not a failure, when the
+  console's minute is already used up.
 - `klog.read` lines may be redacted (PROTOCOL.md §10.2): a provider that sends `redaction: "v1"` runs each line
   through redaction v1 (§10.5) before it keeps it, a line over 1024 code points becomes `<withheld>`, and it keeps
   at most 2000 lines, answers under 256 KiB and reconnects to the activator's service at most every 5 s.

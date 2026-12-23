@@ -1162,7 +1162,7 @@
       "type": "object",
       "properties": {
         "text": {
-          "description": "Draft 1.2, PROTOCOL.md 10.3: 1..120 code points; control and bidi characters are removed before display, and a text with nothing displayable left is refused (prose).",
+          "description": "Draft 1.2, PROTOCOL.md 10.3: 1..120 code points; control and bidi characters are removed before display, and a text with nothing displayable left, or that looks private, is refused (prose).",
           "type": "string",
           "minLength": 1,
           "maxLength": 120

@@ -1,5 +1,5 @@
 {
-  "_comment": "Draft 1.2 console.notify text rule (PROTOCOL.md section 10.3): shown = 'NOVA (' + clean(client_name) + '): ' + trim_spaces(clean(text)); null = INVALID_REQUEST (text over 120 code points before cleaning, or nothing displayable left). clean() is the display-safe rule of section 4.2. For independent review.",
+  "_comment": "Draft 1.2 console.notify text rule (PROTOCOL.md section 10.3): shown = 'NOVA (' + clean(client_name) + '): ' + trim_spaces(clean(text)); null = INVALID_REQUEST (text over 120 code points before cleaning, nothing displayable left, or a cleaned and trimmed text that looks private: redaction v1 of section 10.5 would change it, or it has a run of exactly six ASCII digits). clean() is the display-safe rule of section 4.2. For independent review.",
   "version": 1,
   "max_text_code_points": 120,
   "cases": [
@@ -74,6 +74,108 @@
       "client_name": "Sala",
       "text": "Transfer\u00eancia conclu\u00edda \u2713",
       "shown": "NOVA (Sala): Transfer\u00eancia conclu\u00edda \u2713"
+    },
+    {
+      "name": "printf conversions are plain text",
+      "client_name": "OrbisLink",
+      "text": "100%s %n %x %1$n %d",
+      "shown": "NOVA (OrbisLink): 100%s %n %x %1$n %d"
+    },
+    {
+      "name": "the app's own sentence",
+      "client_name": "OrbisLink",
+      "text": "Install finished.",
+      "shown": "NOVA (OrbisLink): Install finished."
+    },
+    {
+      "name": "account refused",
+      "client_name": "OrbisLink",
+      "text": "sent by user@example",
+      "shown": null
+    },
+    {
+      "name": "MAC address refused",
+      "client_name": "OrbisLink",
+      "text": "from 00:00:5e:00:53:01",
+      "shown": null
+    },
+    {
+      "name": "IPv4 address refused",
+      "client_name": "OrbisLink",
+      "text": "Connected to 192.0.2.10",
+      "shown": null
+    },
+    {
+      "name": "IPv6 address refused",
+      "client_name": "OrbisLink",
+      "text": "Connected to 2001:db8::1",
+      "shown": null
+    },
+    {
+      "name": "full IPv6 address refused",
+      "client_name": "OrbisLink",
+      "text": "2001:db8:0:0:0:0:0:1",
+      "shown": null
+    },
+    {
+      "name": "path refused",
+      "client_name": "OrbisLink",
+      "text": "Saved to /data/pkg/a.pkg",
+      "shown": null
+    },
+    {
+      "name": "long hexadecimal run refused",
+      "client_name": "OrbisLink",
+      "text": "id 0011223344556677",
+      "shown": null
+    },
+    {
+      "name": "serial-like word refused",
+      "client_name": "OrbisLink",
+      "text": "Disk AB12CD34EF",
+      "shown": null
+    },
+    {
+      "name": "address joined by cleaning refused",
+      "client_name": "OrbisLink",
+      "text": "192.0.\n2.10",
+      "shown": null
+    },
+    {
+      "name": "six digits refused",
+      "client_name": "OrbisLink",
+      "text": "Code 123456",
+      "shown": null
+    },
+    {
+      "name": "six digits inside a word refused",
+      "client_name": "OrbisLink",
+      "text": "x123456_",
+      "shown": null
+    },
+    {
+      "name": "six digits joined by cleaning refused",
+      "client_name": "OrbisLink",
+      "text": "123\u202e456",
+      "shown": null
+    },
+    {
+      "name": "five digits kept",
+      "client_name": "OrbisLink",
+      "text": "12345 files",
+      "shown": "NOVA (OrbisLink): 12345 files"
+    },
+    {
+      "name": "seven digits kept",
+      "client_name": "OrbisLink",
+      "text": "1234567 files",
+      "shown": "NOVA (OrbisLink): 1234567 files"
+    },
+    {
+      "name": "six digits in the client name are not the text's",
+      "client_name": "app 123456",
+      "text": "ok",
+      "shown": "NOVA (app 123456): ok"
     }
   ]
 }
