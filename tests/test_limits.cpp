@@ -434,10 +434,10 @@ TEST_CASE(disconnect_as_a_connect_ends) {
 TEST_CASE(retry_after_is_bounded) {
     for (auto [header, ms] : {std::pair<const char*, long>{"99999999999999999999", 300000}, {"9223372036854775", 300000},
                               {"7", 7000}, {"-3", 1000}, {"soon", 1000}}) {
-        Server s([header = header](Conn& c) {
+        Server s([text = std::string(header)](Conn& c) {
             ws::UpgradeRequest req;
             if (!c.read_request(req)) return;
-            c.send(std::string("HTTP/1.1 503 Service Unavailable\r\nRetry-After: ") + header + "\r\n\r\n");
+            c.send("HTTP/1.1 503 Service Unavailable\r\nRetry-After: " + text + "\r\n\r\n");
             c.drain();
         });
         auto r = make_websocket_transport()->connect(s.endpoint(), 3s);
