@@ -287,11 +287,27 @@ Default grant by `client_kind`:
 
 ### 4.3 Login and per-message integrity
 - On WebSocket open the server sends a `hello` event:
-  `payload: {server_nonce (32 hex), bridge_version, protocol_versions:["1.0"], provider}`.
+  `payload: {server_nonce (32 hex), bridge_version, bridge_release?, protocol_versions:["1.0"], provider}`.
   If its secure random source fails, the server still sends the hello, with
   a placeholder `server_nonce` of 32 `0` characters. It never accepts
   `auth.login` on such a connection, and the `auth.*` methods answer
   `CAPABILITY_UNAVAILABLE` (retryable) there (§4.5).
+- `bridge_release` (optional, added after `bridge_version`, which keeps its
+  meaning) is the full version of the build that runs, the same string in the
+  hello and in `system.getInfo`, before login too. One of three forms, at most
+  32 characters, no leading `v` and no leading zeros (`X`, `Y`, `Z` up to 5
+  digits, `N` from 1 and up to 9 digits):
+  - `X.Y.Z` or `X.Y.Z-dev.N`: that release, tagged `v` + the string;
+  - `X.Y.Z-local`: a build that is not a release. It is neither older nor newer
+    than any release, and never official.
+
+  It only informs: it is not authenticated, and permissions, compatibility and
+  security never depend on it (`protocol_versions` and the capability manifest
+  do that). A client treats any other value as absent, never as an error. The
+  NOVA Runtime's v0.1.0-dev.1 and v0.1.0-dev.2 do not send it; absent, the
+  release is not known, which is not the same as out of date. To compare two
+  releases: `X`, `Y`, `Z` as numbers, then `N` as a number (`dev.2` before
+  `dev.10`); a `-dev.N` comes before the `X.Y.Z` of the same numbers.
 - `auth.login` `{device_id, client_nonce (32 hex), proof}` with
   `proof = hex(HMAC-SHA256(device_secret, "nova-login|" + server_nonce + "|" + client_nonce))`
   → `{session_expires_in_ms, granted_scopes[], capabilities: <manifest>}`.
@@ -455,7 +471,7 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | `auth.pair.begin` / `auth.pair.complete` / `auth.login` | — | — | §4 |
 | `auth.devices.list` | `ADMIN_OPERATIONS` | `auth.devices` | always supported and available (§4.2) |
 | `auth.devices.revoke` `{device_id}` | `ADMIN_OPERATIONS` (own device: none) | `auth.devices` | `{revoked: device_id}` (§4.2) |
-| `system.getInfo` | `READ_SYSTEM` | `system.info` | `{bridge_version, protocol_version, platform: ps4\|ps5\|host, firmware?, provider:{id,name,version}}` |
+| `system.getInfo` | `READ_SYSTEM` | `system.info` | `{bridge_version, bridge_release?, protocol_version, platform: ps4\|ps5\|host, firmware?, provider:{id,name,version}}`; `bridge_release`: §4.3 |
 | `system.getStatus` | `READ_SYSTEM` | `system.status` | `{uptime_ms, connections, lan_enabled}` |
 | `system.getCapabilities` | `READ_SYSTEM` | `system.capabilities` | §5 |
 | `system.getHealth` | `READ_SYSTEM` | `system.health` | `{status: ok\|degraded\|failing, checks:[{id,status,message}]}` |

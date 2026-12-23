@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 The contract text changed (PROTOCOL.md), hence the version bump.
 
+### Added
+- `bridge_release`, optional, in the hello and in `system.getInfo` (PROTOCOL.md §4.3): the full version of the build that
+  runs (`0.1.0-dev.3`), or `X.Y.Z-local` for a build that is not a release. It only informs; `bridge_version` is as it
+  was. The NOVA Runtime's v0.1.0-dev.1 and v0.1.0-dev.2 do not send it. Client: `ServerHello::bridge_release` and
+  `SystemInfo::bridge_release`, empty when absent, not a string or over 32 bytes. Mock Bridge: sent when `system.json`
+  has it. Conformance: accepted absent, its form checked when present. The C ABI is unchanged.
+
 ### Fixed
 - nova-conformance skips a capability whose `permission_required` is a scope it does not know (PROTOCOL.md §9), in
   `system.getCapabilities` and in the login's manifest, instead of calling it malformed: an older tool goes on

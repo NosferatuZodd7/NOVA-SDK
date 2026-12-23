@@ -105,6 +105,29 @@ std::string check_crypto_vectors(std::size_t& cases) {
     return cases ? "" : "no cases";
 }
 
+// PROTOCOL.md 4.3: absent (it is optional), or X.Y.Z, X.Y.Z-dev.N or X.Y.Z-local.
+constexpr const char* kBadRelease = "bridge_release is not X.Y.Z, X.Y.Z-dev.N or X.Y.Z-local (PROTOCOL.md 4.3)";
+bool bridge_release_ok(const json& object) {
+    auto it = object.find("bridge_release");
+    if (it == object.end()) return true;
+    if (!it->is_string()) return false;
+    const std::string s = it->get<std::string>();
+    std::size_t i = 0;
+    auto number = [&](std::size_t max_digits) {
+        const std::size_t from = i;
+        while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+        return i > from && i - from <= max_digits && (s[from] != '0' || i == from + 1);
+    };
+    auto text = [&](const std::string& t) {
+        if (s.compare(i, t.size(), t) != 0) return false;
+        i += t.size();
+        return true;
+    };
+    if (!number(5) || !text(".") || !number(5) || !text(".") || !number(5)) return false;
+    if (i == s.size() || s.substr(i) == "-local") return true;
+    return text("-dev.") && s.compare(i, 1, "0") != 0 && number(9) && i == s.size();
+}
+
 // ------------------------------------------------------------------ raw WebSocket client
 
 class Conn {
@@ -499,6 +522,7 @@ private:
         why.clear();
         if (!proto::is_lower_hex(p.value("server_nonce", ""), 32)) why = "server_nonce is not 32 lowercase hex";
         else if (!p.contains("bridge_version") || !p["bridge_version"].is_string()) why = "bridge_version missing";
+        else if (!bridge_release_ok(p)) why = kBadRelease;
         else if (!p.contains("provider") || !p["provider"].is_string()) why = "provider missing";
         else if (!p.contains("protocol_versions") || !p["protocol_versions"].is_array() ||
                  std::none_of(p["protocol_versions"].begin(), p["protocol_versions"].end(), [](const json& v) {
@@ -561,6 +585,7 @@ private:
         else if (!r.resp.result.is_object() || !r.resp.result.contains("bridge_version") ||
                  !r.resp.result.contains("protocol_version") || !r.resp.result.contains("platform"))
             why = "missing bridge_version/protocol_version/platform";
+        else if (!bridge_release_ok(r.resp.result)) why = kBadRelease;
         else if (r.resp.result.contains("firmware") || r.resp.result.contains("provider"))
             why = "pre-login result must not include firmware/provider";
         expect("system.info_prelogin_reduced", why.empty(), why);
@@ -693,6 +718,7 @@ private:
         else if (!r.resp.result["platform"].is_string() ||
                  !std::set<std::string>{"ps4", "ps5", "host"}.count(r.resp.result["platform"].get<std::string>()))
             why = "platform must be ps4|ps5|host";
+        else if (!bridge_release_ok(r.resp.result)) why = kBadRelease;
         expect("system.info_full", why.empty(), why);
 
         // PROTOCOL.md 3.1 step 10: params are checked before CONFLICT ("already logged in").

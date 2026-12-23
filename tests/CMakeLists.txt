@@ -32,9 +32,18 @@ if(Python3_Interpreter_FOUND)
            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/protocol/testvectors/gen_v2_draft.py --check)
 endif()
 
+# The fixtures with a bridge_release (PROTOCOL.md 4.3), which they leave out: a release, a local build, a wrong form.
+file(READ ${PROJECT_SOURCE_DIR}/fixtures/system.json _system)
+foreach(_release 0.1.0-dev.12 0.1.0-local v0.1.0-dev.12)
+  file(COPY ${PROJECT_SOURCE_DIR}/fixtures/ DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/fixtures-${_release})
+  string(REPLACE "\"bridge_version\"" "\"bridge_release\": \"${_release}\", \"bridge_version\"" _with "${_system}")
+  file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/fixtures-${_release}/system.json "${_with}")
+endforeach()
+
 if(TARGET nova_mock_bridge)
   nova_add_test(test_integration nova::mock_bridge)
-  target_compile_definitions(test_integration PRIVATE NOVA_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/fixtures")
+  target_compile_definitions(test_integration PRIVATE NOVA_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/fixtures"
+                             NOVA_RELEASE_FIXTURES_DIR="${CMAKE_CURRENT_BINARY_DIR}/fixtures-0.1.0-dev.12")
   target_include_directories(test_integration PRIVATE ${PROJECT_SOURCE_DIR}/client/src)  # parse.hpp
   add_test(NAME integration.inprocess COMMAND test_integration)
   add_test(NAME integration.tcp COMMAND test_integration)
@@ -92,6 +101,16 @@ if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_F
   # With these mock flags the capability-rejection, provider, revoke and draft 1.2 files/klog checks must run, not skip.
   set_tests_properties(conformance.mock PROPERTIES TIMEOUT 180
                        FAIL_REGULAR_EXPRESSION "SKIP (capabilities\\.|provider\\.|auth\\.revoke_self|files\\.|klog\\.|notify\\.|discovery\\.|space\\.)")
+  # The optional bridge_release (PROTOCOL.md 4.3): absent above, accepted in each right form, refused in another.
+  foreach(_release 0.1.0-dev.12 0.1.0-local v0.1.0-dev.12)
+    add_test(NAME conformance.mock_release_${_release}
+             COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> --
+                     -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100
+                        --fixtures ${CMAKE_CURRENT_BINARY_DIR}/fixtures-${_release})
+    set_tests_properties(conformance.mock_release_${_release} PROPERTIES TIMEOUT 120)
+  endforeach()
+  set_tests_properties(conformance.mock_release_v0.1.0-dev.12 PROPERTIES PASS_REGULAR_EXPRESSION
+    "FAIL hello.payload.*bridge_release.*FAIL system.info_prelogin_reduced.*bridge_release.*FAIL system.info_full.*bridge_release")
   # Draft 1.2 approval by on-screen code (PROTOCOL.md 10.4): READ_KERNEL_LOG comes only from the screen code.
   add_test(NAME conformance.mock_screen_approval
            COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --revoke-self

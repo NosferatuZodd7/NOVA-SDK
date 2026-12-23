@@ -1424,4 +1424,36 @@ TEST_CASE(console_notify_limits_and_private_text) {
     CHECK_EQ(screen[5], "NOVA: ok");
 }
 
+// PROTOCOL.md 4.3: optional; what cannot be one is empty, never an error.
+TEST_CASE(bridge_release_is_read_when_sent) {
+    for (const std::string expected : {"", "0.1.0-dev.12"}) {
+        auto cfg = Env::config();
+        if (!expected.empty()) cfg.fixtures_dir = NOVA_RELEASE_FIXTURES_DIR;
+        Env env(std::move(cfg));
+        Client c;
+        REQUIRE(c.connect(env.options()));
+        REQUIRE(c.hello().has_value());
+        const ServerHello hello = *c.hello();
+        CHECK_EQ(hello.bridge_release, expected);
+        CHECK_EQ(hello.bridge_version, "0.1.0-mock");
+        auto reduced = await(c.system().get_info());
+        REQUIRE(reduced);
+        CHECK_EQ(reduced->bridge_release, expected);
+        REQUIRE(await(c.login(env.tv())));
+        auto full = await(c.system().get_info());
+        REQUIRE(full);
+        CHECK_EQ(full->bridge_release, expected);
+    }
+    json hello = {{"server_nonce", std::string(32, 'a')}, {"bridge_version", "0.1.0"}};
+    json info = {{"bridge_version", "0.1.0"}, {"protocol_version", "1.0"}, {"platform", "ps4"}};
+    for (const json& value : {json(7), json(nullptr), json::array({"0.1.0"}), json(std::string(33, '1')), json(std::string(100'000, 'x'))}) {
+        hello["bridge_release"] = info["bridge_release"] = value;
+        CHECK(detail::parse_hello(hello).bridge_release.empty());
+        CHECK(detail::parse_system_info(info).bridge_release.empty());
+        CHECK(detail::parse_hello(hello).bridge_version == "0.1.0");
+    }
+    hello["bridge_release"] = std::string(32, '1');
+    CHECK(detail::parse_hello(hello).bridge_release == std::string(32, '1'));
+}
+
 NOVA_TEST_MAIN()

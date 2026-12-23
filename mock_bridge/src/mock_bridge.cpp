@@ -636,6 +636,7 @@ struct MockBridge::Impl {
             json info = {{"bridge_version", system.value("bridge_version", "0.0.0-mock")},
                          {"protocol_version", std::string(proto::kProtocolVersion)},
                          {"platform", system.value("platform", "host")}};
+            if (system.contains("bridge_release")) info["bridge_release"] = system["bridge_release"];
             if (c.authed) {
                 if (system.contains("firmware")) info["firmware"] = system["firmware"];
                 info["provider"] = system.value("provider", json{{"id", provider_id}, {"name", provider_id}, {"version", "0"}});
@@ -1049,6 +1050,7 @@ struct MockBridge::Impl {
                       {"bridge_version", system.value("bridge_version", "0.0.0-mock")},
                       {"protocol_versions", json::array({std::string(proto::kProtocolVersion)})},
                       {"provider", provider_id}};
+        if (system.contains("bridge_release")) hello["bridge_release"] = system["bridge_release"];
         send(conn, proto::encode(make_event("hello", hello, std::nullopt)));
         return id;
     }

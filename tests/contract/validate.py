@@ -80,6 +80,19 @@ def main() -> int:
             print(f"negative sample unexpectedly valid for {name}: {msg}", file=sys.stderr)
             failures += 1
 
+    # The optional bridge_release (PROTOCOL.md 4.3); without it: the recorded hello.
+    hello = {"protocol": "nova.bridge", "version": "1.0", "type": "event", "event": "hello", "event_id": "e",
+             "schema": "1.0", "ts": "2026-12-11T10:00:00.000Z", "seq": 1, "source": "nova",
+             "payload": {"server_nonce": "0" * 32, "bridge_version": "0.1.0", "protocol_versions": ["1.0"],
+                         "provider": "p"}}
+    for value, valid in [("0.1.0-dev.3", True), ("0.1.0-dev.12", True), ("1.0.0", True), ("0.1.0-local", True),
+                         ("v0.1.0-dev.3", False), ("0.1.0-dev.0", False), ("0.1.0-dev.03", False), ("0.1.0-dev", False),
+                         ("0.1", False), ("0.1.0-beta.1", False), ("", False), (3, False), ("1" * 33, False)]:
+        hello["payload"]["bridge_release"] = value
+        if jsonschema.Draft202012Validator(by_name["handshake"], registry=registry).is_valid(hello) != valid:
+            print(f"handshake: bridge_release {value!r} must be {'valid' if valid else 'refused'}", file=sys.stderr)
+            failures += 1
+
     required = {"handshake", "request", "params", "response", "event", "capability-manifest", "job"}
     missing = required - counts.keys()
     if missing:

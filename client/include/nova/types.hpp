@@ -45,6 +45,9 @@ struct ServerHello {
     std::string bridge_version;
     std::vector<std::string> protocol_versions;
     std::string provider;
+    // The build that runs ("0.1.0-dev.3", "0.1.0-local"; PROTOCOL.md §4.3). Empty when the Bridge does not say. As
+    // sent, at most 32 bytes: check its form before showing it. It only informs; decide nothing by it.
+    std::string bridge_release;
 };
 
 struct LoginInfo {
@@ -63,6 +66,7 @@ struct SystemInfo {
     std::string platform;                 // ps4 | ps5 | host
     std::optional<std::string> firmware;  // absent before login
     std::optional<ProviderInfo> provider; // absent before login
+    std::string bridge_release;           // as ServerHello's
 };
 
 struct SystemStatus {

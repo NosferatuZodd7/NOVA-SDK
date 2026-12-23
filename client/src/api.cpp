@@ -20,6 +20,11 @@ std::string opt_str(const json& j, const char* k) {
     auto it = j.find(k);
     return it != j.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
+// PROTOCOL.md 4.3: optional and only informs, so what cannot be one counts as absent, never as an error.
+std::string bridge_release(const json& j) {
+    std::string s = opt_str(j, "bridge_release");
+    return s.size() <= 32 ? s : std::string();
+}
 bool opt_bool(const json& j, const char* k, bool def = false) {
     auto it = j.find(k);
     return it != j.end() && it->is_boolean() ? it->get<bool>() : def;
@@ -32,6 +37,7 @@ ServerHello parse_hello(const json& p) {
     h.bridge_version = opt_str(p, "bridge_version");
     if (auto it = p.find("protocol_versions"); it != p.end()) h.protocol_versions = it->get<std::vector<std::string>>();
     h.provider = opt_str(p, "provider");
+    h.bridge_release = bridge_release(p);
     return h;
 }
 
@@ -73,6 +79,7 @@ SystemInfo parse_system_info(const json& j) {
     if (auto it = j.find("firmware"); it != j.end() && it->is_string()) s.firmware = it->get<std::string>();
     if (auto it = j.find("provider"); it != j.end() && it->is_object())
         s.provider = ProviderInfo{str(*it, "id"), str(*it, "name"), str(*it, "version")};
+    s.bridge_release = bridge_release(j);
     return s;
 }
 
