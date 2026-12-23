@@ -131,5 +131,9 @@ constexpr DiscoveryKey kDiscoveryKeys[] = {
     {"title.running", "boolean"},    {"title.id", "string"},
 };
 bool is_valid_title_id(std::string_view id);  // ^[A-Z]{4}[0-9]{5}$
+// Draft 1.2 (PROTOCOL.md §10.6): the only disks storage.getSpace knows.
+constexpr std::string_view kDiskNames[] = {"internal", "external", "usb0", "usb1", "usb2",
+                                           "usb3",     "usb4",     "usb5", "usb6", "usb7"};
+bool is_valid_disk_name(std::string_view name);
 
 }  // namespace nova::protocol

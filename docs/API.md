@@ -94,6 +94,7 @@ you display or log them (PROTOCOL.md 4.2).
 | `sessions()` | `list`, `get_active` (the caller's session) |
 | `plugins()` | `list`, `get_info(id)`, `get_health(id)`, `set_enabled(id, bool)` → `Job` |
 | `telemetry()` | `get_metrics` (each `Metric` has `quality` measured/estimated/unavailable) |
+| `storage()` | `get_space(disk)` → `DiskSpace` (draft 1.2, PROTOCOL.md §10.6). `disk` is one of `nova::protocol::kDiskNames`; another name fails with `INVALID_REQUEST` and is not sent. `free_bytes` and `total_bytes` are set only when `available`: show "not available" otherwise, never 0 |
 | `profiles()` | `list`, `get(id)`, `apply(id)`, `reset()` |
 | `diagnostics()` | `get_health`, `get_logs(PageRequest, level)`, `get_report()` → `Job` |
 | `notifications()` | `list`, `acknowledge(id)` |

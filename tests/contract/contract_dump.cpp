@@ -133,7 +133,8 @@ int main(int argc, char** argv) {
                             {"files.stat", {{"root", "usb0"}, {"path", "readme.txt"}}},
                             {"klog.read", {{"limit", 2}}},
                             {"console.notify", {{"text", "contract"}}},
-                            {"discovery.probe", json::object()}}) {
+                            {"discovery.probe", json::object()},
+                            {"storage.getSpace", {{"disk", "internal"}}}}) {
             auto r = c.call(m, p).get();
             if (!r) throw std::runtime_error(std::string(m) + ": " + r.error().message);
         }

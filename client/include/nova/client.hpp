@@ -114,6 +114,15 @@ private:
     Client& c_;
 };
 
+class StorageApi {
+public:
+    explicit StorageApi(Client& c) : c_(c) {}
+    // Draft 1.2. `disk` is one of protocol::kDiskNames; any other name fails with INVALID_REQUEST and is not sent.
+    Future<DiskSpace> get_space(const std::string& disk);
+private:
+    Client& c_;
+};
+
 class ProfilesApi {
 public:
     explicit ProfilesApi(Client& c) : c_(c) {}
@@ -210,6 +219,7 @@ public:
     SessionsApi sessions() { return SessionsApi(*this); }
     PluginsApi plugins() { return PluginsApi(*this); }
     TelemetryApi telemetry() { return TelemetryApi(*this); }
+    StorageApi storage() { return StorageApi(*this); }
     ProfilesApi profiles() { return ProfilesApi(*this); }
     DiagnosticsApi diagnostics() { return DiagnosticsApi(*this); }
     NotificationsApi notifications() { return NotificationsApi(*this); }

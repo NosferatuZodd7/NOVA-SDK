@@ -2,6 +2,7 @@
 #include "nova/protocol/envelope.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <vector>
 
 #include "nova/protocol/websocket.hpp"
@@ -254,6 +255,10 @@ std::optional<std::string> redact_evidence(std::string_view raw) {
 }
 
 std::string redact_log_line(std::string_view raw) { return redact_evidence(raw).value_or("<withheld>"); }
+
+bool is_valid_disk_name(std::string_view name) {
+    return std::find(std::begin(kDiskNames), std::end(kDiskNames), name) != std::end(kDiskNames);
+}
 
 bool is_valid_title_id(std::string_view id) {
     if (id.size() != 9) return false;

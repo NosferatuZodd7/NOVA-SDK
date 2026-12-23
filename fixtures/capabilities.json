@@ -446,6 +446,21 @@
       "version": "1.2"
     },
     {
+      "id": "storage.space",
+      "supported": true,
+      "available": true,
+      "permission_required": "READ_TELEMETRY",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "draft 1.2: not released, needs hardware test",
+        "free and total bytes of a fixed list of disks",
+        "simulated values (fixtures/disks.json)"
+      ],
+      "version": "1.2"
+    },
+    {
       "id": "events.files.roots_changed",
       "supported": true,
       "available": true,

@@ -27,6 +27,13 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   `cryptography` package when it is installed.
 
 ### Added (draft 1.2, not released, needs hardware test)
+- `storage.getSpace {disk}` (PROTOCOL.md §10.6): free and total bytes of one disk, by a name from a fixed list
+  (`internal`, `external`, `usb0`..`usb7`), never a path. Capability `storage.space`, scope `READ_TELEMETRY` (a
+  default, so no new pairing). An absent disk is `available: false` with no number. NOVA-SDK:
+  `nova::protocol::kDiskNames`, `is_valid_disk_name`; client `storage().get_space(disk)` → `DiskSpace` (another
+  name is not sent; an answer for another disk, or with impossible numbers, is `PROTOCOL_ERROR`). Mock Bridge:
+  `fixtures/disks.json`, `MockBridge::set_disks`. Conformance: `space.unsupported` or `space.needs_login`,
+  `space.params`, `space.disks`. Schemas updated.
 - `klog.read` lines may be redacted (PROTOCOL.md §10.2): a provider that sends `redaction: "v1"` runs each line
   through redaction v1 (§10.5) before it keeps it, a line over 1024 code points becomes `<withheld>`, and it keeps
   at most 2000 lines, answers under 256 KiB and reconnects to the activator's service at most every 5 s.

@@ -2,6 +2,7 @@
 // Client <-> mock Bridge. Runs over the in-process transport, or over real
 // loopback TCP/WebSocket when NOVA_TEST_TRANSPORT=tcp.
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <mutex>
 #include <thread>
@@ -148,6 +149,7 @@ struct ScriptedBridge final : InProcessServer {
     std::vector<std::chrono::steady_clock::time_point> opens;
     std::map<std::uint64_t, Peer> peers;
     json login_error_details = json::object();
+    std::map<std::string, json> answers;  // method -> response members (status and result or error), any connection
 
     std::optional<std::uint64_t> on_open(Peer p) override {
         std::lock_guard<std::mutex> lock(mu);
@@ -169,7 +171,9 @@ struct ScriptedBridge final : InProcessServer {
         {
             std::lock_guard<std::mutex> lock(mu);
             p = peers[id];
-            if (id == 1) {
+            if (auto a = answers.find(req.value("method", "")); a != answers.end()) {
+                resp.update(a->second);
+            } else if (id == 1) {
                 resp["status"] = "success";
                 resp["result"] = {{"session_expires_in_ms", 3600000}, {"granted_scopes", json::array()},
                                   {"capabilities", json::array()}};
@@ -749,6 +753,76 @@ TEST_CASE(capability_unsupported_and_unavailable) {
     auto r = await(c.games().get_library());
     CHECK(r.code() == ErrorCode::CapabilityUnavailable);
     CHECK(!r && r.error().retryable);
+}
+
+// Draft 1.2 (PROTOCOL.md 10.6).
+TEST_CASE(storage_space) {
+    Env env;
+    Client c;
+    REQUIRE(c.connect(env.options(env.desktop())));
+    CHECK(c.capability("storage.space")->usable());
+    auto in = await(c.storage().get_space("internal"));
+    REQUIRE(in);
+    CHECK(in->available && in->free_bytes == 123456789012u && in->total_bytes == 987654321098u);
+    auto full = await(c.storage().get_space("external"));  // there and full, over 16 TB
+    REQUIRE(full);
+    CHECK(full->available && full->free_bytes == 0u && full->total_bytes == 18000207937536u);
+    auto absent = await(c.storage().get_space("usb7"));
+    REQUIRE(absent);
+    CHECK(!absent->available && !absent->free_bytes && !absent->total_bytes);
+    auto failed = await(c.storage().get_space("usb1"));
+    CHECK(failed.code() == ErrorCode::CapabilityUnavailable && failed.error().retryable);
+    for (const json& bad : {json::object(), json{{"disk", "/user"}}, json{{"disk", "usb8"}}, json{{"disk", 0}}, json{{"disk", nullptr}}}) {
+        auto r = await(c.call("storage.getSpace", bad));
+        CHECK(r.code() == ErrorCode::InvalidRequest);
+        CHECK(r.error().message.find("/user") == std::string::npos);
+    }
+    // A drive pulled out while connected; the largest number the format allows.
+    env.bridge.set_disks({{"usb7", {{"free_bytes", INT64_MAX}, {"total_bytes", INT64_MAX}}}});
+    CHECK(!await(c.storage().get_space("usb0"))->available);
+    CHECK(await(c.storage().get_space("usb7"))->free_bytes == std::uint64_t(INT64_MAX));
+    // Turned off on the console, as every console is until its config says otherwise.
+    Capability off = *c.capability("storage.space");
+    off.supported = off.available = false;
+    env.bridge.set_capability(off);
+    Client c2;
+    REQUIRE(c2.connect(env.options(env.desktop())));
+    CHECK(await(c2.storage().get_space("internal")).code() == ErrorCode::CapabilityUnsupported);
+    CHECK(await(c2.call("storage.getSpace", {{"disk", "internal"}})).code() == ErrorCode::CapabilityUnsupported);
+    CHECK(await(c2.telemetry().get_metrics()));
+}
+
+// A Bridge from before the method, and one that breaks the format.
+TEST_CASE(storage_space_from_other_bridges) {
+    ScriptedBridge b;
+    Client c;
+    REQUIRE(c.connect(b.options()));
+    CHECK(!c.capability("storage.space"));
+    auto answer = [&](json members) {
+        std::lock_guard<std::mutex> lock(b.mu);
+        b.answers["storage.getSpace"] = std::move(members);
+    };
+    answer({{"status", "error"}, {"error", {{"code", "METHOD_NOT_FOUND"}, {"message", "x"}, {"retryable", false}}}});
+    CHECK(await(c.storage().get_space("internal")).code() == ErrorCode::MethodNotFound);
+    // A name outside the list is refused here: the Bridge would have said METHOD_NOT_FOUND.
+    for (const char* bad : {"", "/user", "../usb0", "usb8", "Internal"})
+        CHECK(await(c.storage().get_space(bad)).code() == ErrorCode::InvalidRequest);
+    auto success = [&](json result) { answer({{"status", "success"}, {"result", std::move(result)}}); };
+    success({{"disk", "internal"}, {"available", true}, {"free_bytes", 5}, {"total_bytes", 5}, {"new_member", 1}});
+    CHECK(await(c.storage().get_space("internal"))->total_bytes == 5u);
+    success({{"disk", "internal"}, {"available", false}, {"free_bytes", 0}, {"total_bytes", 0}});
+    CHECK(!await(c.storage().get_space("internal"))->free_bytes);
+    for (const json& wrong : {json{{"disk", "usb0"}, {"available", true}, {"free_bytes", 1}, {"total_bytes", 2}},
+                              json{{"disk", "internal"}, {"available", true}, {"free_bytes", 3}, {"total_bytes", 2}},
+                              json{{"disk", "internal"}, {"available", true}, {"free_bytes", -1}, {"total_bytes", 2}},
+                              json{{"disk", "internal"}, {"available", true}, {"free_bytes", 1.5}, {"total_bytes", 2}},
+                              json{{"disk", "internal"}, {"available", true}, {"free_bytes", 1}, {"total_bytes", std::uint64_t(INT64_MAX) + 1}},
+                              json{{"disk", "internal"}, {"available", true}, {"free_bytes", 1}},
+                              json{{"disk", "internal"}, {"available", true}},
+                              json{{"disk", "internal"}}}) {
+        success(wrong);
+        CHECK(await(c.storage().get_space("internal")).code() == ErrorCode::ProtocolError);
+    }
 }
 
 TEST_CASE(typed_domain_apis) {

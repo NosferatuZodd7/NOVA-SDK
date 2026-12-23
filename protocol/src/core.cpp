@@ -343,6 +343,7 @@ const std::vector<MethodInfo>& all_methods() {
         {"klog.read", S::ReadKernelLog, "klog.read", false, false},
         {"console.notify", S::NotifyConsole, "console.notify", false, false},
         {"discovery.probe", S::ReadDiscovery, "discovery.probe", false, false},
+        {"storage.getSpace", S::ReadTelemetry, "storage.space", false, false},
     };
     return methods;
 }

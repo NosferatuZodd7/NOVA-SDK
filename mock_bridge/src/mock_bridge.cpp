@@ -155,7 +155,7 @@ struct MockBridge::Impl {
     std::map<std::string, std::deque<Clock::time_point>> failed_logins;  // by address
 
     // fixtures
-    json system, caps_fixture, library, plugins, profiles, telemetry, diagnostics, notifications, files, klog, discovery;
+    json system, caps_fixture, library, plugins, profiles, telemetry, diagnostics, notifications, files, klog, discovery, disks;
     std::string provider_id = "mock";
     std::optional<std::string> active_profile;
 
@@ -183,6 +183,8 @@ struct MockBridge::Impl {
         files = load_fixture(dir, "files.json", false);
         klog = load_fixture(dir, "klog.json", false);
         discovery = load_fixture(dir, "discovery.json", false);
+        disks = load_fixture(dir, "disks.json", false);
+        disks = disks.is_object() ? disks.value("disks", json::object()) : json::object();
         if (!caps_fixture.is_object() || !caps_fixture.contains("capabilities") ||
             !caps_fixture["capabilities"].is_array())
             throw std::runtime_error("mock bridge: capabilities.json must be {\"capabilities\": [...]}");
@@ -329,6 +331,17 @@ struct MockBridge::Impl {
         }
         log("discovery probe for device " + c.device_id);
         return {{"redaction", "v1"}, {"items", items}};
+    }
+
+    // storage.getSpace (draft 1.2, PROTOCOL.md 10.6). The error never repeats what was asked for.
+    json storage_space(const proto::Request& req) const {
+        auto it = req.params.find("disk");
+        if (it == req.params.end() || !it->is_string() || !proto::is_valid_disk_name(it->get_ref<const std::string&>()))
+            throw Fail(ErrorCode::InvalidRequest, "disk must be internal, external or usb0..usb7");
+        auto d = disks.find(it->get<std::string>());
+        if (d == disks.end()) return {{"disk", *it}, {"available", false}};
+        if (d->value("fails", false)) throw Fail(ErrorCode::CapabilityUnavailable, "the disk could not be read");
+        return {{"disk", *it}, {"available", true}, {"free_bytes", d->at("free_bytes")}, {"total_bytes", d->at("total_bytes")}};
     }
 
     // klog.read: cursor "<instance>.<seq>"; next_cursor is always present (a tail, not a page).
@@ -768,6 +781,7 @@ struct MockBridge::Impl {
         if (m == "klog.read") return klog_read(req);
         if (m == "console.notify") return console_notify(c, req);
         if (m == "discovery.probe") return discovery_probe(c);
+        if (m == "storage.getSpace") return storage_space(req);
         if (m == "jobs.list") {
             json out = json::array();
             for (const auto& [id, r] : jobs) out.push_back(job_view(r, c));
@@ -1136,6 +1150,11 @@ void MockBridge::set_capability(const Capability& capability) {
 void MockBridge::set_method_delay(const std::string& method, std::chrono::milliseconds delay) {
     std::lock_guard<std::mutex> lock(impl_->mu);
     impl_->delays[method] = delay;
+}
+
+void MockBridge::set_disks(json disks) {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    impl_->disks = std::move(disks);
 }
 
 void MockBridge::set_provider(const ProviderInfo& provider) {

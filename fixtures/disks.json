@@ -1,0 +1,9 @@
+{
+  "_comment": "SIMULATED disks for the mock (PROTOCOL.md section 10.6, draft 1.2). A disk not listed is absent; {\"fails\": true} is a read that fails.",
+  "disks": {
+    "internal": {"free_bytes": 123456789012, "total_bytes": 987654321098},
+    "external": {"free_bytes": 0, "total_bytes": 18000207937536},
+    "usb0": {"free_bytes": 1048576, "total_bytes": 32010928128},
+    "usb1": {"fails": true}
+  }
+}

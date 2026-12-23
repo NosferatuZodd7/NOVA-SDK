@@ -1,8 +1,8 @@
 # NOVA Bridge protocol — version 1.0
 
 Status: **draft contract, v1.0** (not frozen). Section 10 adds **draft 1.2**
-items (read-only files metadata, a kernel-log relay, console notices and
-approval by an on-screen code): an additive minor that
+items (read-only files metadata, a kernel-log relay, console notices, approval
+by an on-screen code, a discovery probe and free disk space): an additive minor that
 is **not released and needs a hardware test**; nothing in it is frozen either.
 This file is the single source of truth for the
 wire format shared by NOVA-SDK (clients) and the NOVA Runtime (repository
@@ -479,6 +479,7 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | `klog.read {cursor?, limit?}` | `READ_KERNEL_LOG` | `klog.read` | **draft 1.2** (§10.2); a tail, not a page |
 | `console.notify {text}` | `NOTIFY_CONSOLE` | `console.notify` | **draft 1.2** (§10.3); a plain on-screen notice |
 | `discovery.probe` | `READ_DISCOVERY` | `discovery.probe` | **draft 1.2** (§10.5); a fixed list, redacted on the console |
+| `storage.getSpace {disk}` | `READ_TELEMETRY` | `storage.space` | **draft 1.2** (§10.6); `disk` is a name from a fixed list, never a path |
 
 There is no shell, memory, process-control or arbitrary-path method, and there
 will not be one in the public API.
@@ -577,7 +578,7 @@ A next major version is drafted, for independent review only and with no
 runtime, in [PROTOCOL_V2_DRAFT.md](PROTOCOL_V2_DRAFT.md); a 1.x receiver never
 sees it unless it asks for it (`protocol_versions`).
 
-## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval, discovery probe
+## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval, discovery probe, free disk space
 
 **Draft, not released, needs a hardware test.** Additive to 1.0 (§9): a 1.0
 client never sees these names unless it asks for them, and a server without
@@ -589,7 +590,8 @@ the existing rule that a provider with no way to ask never grants it.
 Capabilities (§5): `files.read` (`READ_FILES`) and `klog.read`
 (`READ_KERNEL_LOG`), each with `limitations` strings that say what the
 provider can and cannot do; `events.files.roots_changed` (`READ_SYSTEM`);
-`console.notify` (`NOTIFY_CONSOLE`); `discovery.probe` (`READ_DISCOVERY`).
+`console.notify` (`NOTIFY_CONSOLE`); `discovery.probe` (`READ_DISCOVERY`);
+`storage.space` (`READ_TELEMETRY`).
 Their `version` is `"1.2"`. Check order is §3.1 as for every method:
 `CAPABILITY_UNSUPPORTED` before `PERMISSION_DENIED`, which comes before any
 params check.
@@ -798,6 +800,43 @@ console**; a client never receives the raw value.
   table. It changes nothing on the console.
 - No event.
 
+### 10.6 Free disk space
+
+How much room a disk of the console has, for example before an app sends it a
+game. **Off by default** on a console: a provider offers it only after its user
+turns it on (`storage.space` is otherwise `supported: false`, with a limitation
+that says how). The scope is `READ_TELEMETRY`, which the defaults of §4.1
+include, so a device that is already paired needs no new pairing.
+
+- `storage.getSpace {disk}`. `disk` is exactly one of `internal`, `external`,
+  `usb0`, `usb1`, `usb2`, `usb3`, `usb4`, `usb5`, `usb6`, `usb7` (NOVA-SDK:
+  `nova::protocol::is_valid_disk_name`). Anything else (another string, a path,
+  another type, absent) is `INVALID_REQUEST`, and the error does not repeat
+  what was sent. The provider alone maps a name to a place: a client cannot
+  send a path and no answer has one.
+- The disk is there → `{disk, available: true, free_bytes, total_bytes}`. Both
+  are integers in bytes, 0 ≤ `free_bytes` ≤ `total_bytes` ≤ 2^63−1; a client
+  reads them as 64-bit integers. `free_bytes` is what is left without the
+  system's own reserve, so it may be less than the console's settings show; 0
+  means that the disk is there and full.
+- The disk is not there → `{disk, available: false}`, with neither number. A
+  provider never answers 0 for a missing disk, and never another disk's
+  numbers: they count only when the file system they describe is mounted
+  exactly at that disk's place, as the same system call says. A place that does
+  not exist has no disk.
+- The read fails, or its numbers overflow or contradict each other →
+  `CAPABILITY_UNAVAILABLE` (retryable). The provider goes on serving every
+  other method. It reads one disk at a time, and a request waits at most 2 s,
+  for its turn and for its disk; one that waits longer (a drive that does not
+  answer) gets the same error.
+- Read-only: nothing on the disk is opened, listed, created or changed.
+- No event: a client asks when it shows the value and when its user asks again,
+  and at most once a minute by itself.
+
+A client shows the answer only when the manifest has `storage.space`
+supported. A provider from before this method does not list the capability and
+answers `METHOD_NOT_FOUND`: an ordinary answer, not a failure.
+
 ## Appendix A. Test vectors
 
 All values are lowercase hex; strings are UTF-8. This appendix is checked by
@@ -885,3 +924,4 @@ notifications (it drops the oldest first).
 | `klog.read` (draft 1.2) | `{items: [{ts, text}], next_cursor: string, lost?, redaction?: "v1"}`: a tail, `next_cursor` always present (§10.2) |
 | `console.notify` (draft 1.2) | `{}` (§10.3) |
 | `discovery.probe` (draft 1.2) | `{redaction: "v1", items: [{key, status: ok\|missing\|unavailable\|withheld, value?}]}`: every key of §10.5 once, in order |
+| `storage.getSpace` (draft 1.2) | `{disk, available, free_bytes?, total_bytes?}`: both numbers when `available`, neither when not (§10.6) |

@@ -79,6 +79,10 @@ public:
     void drop_connections();  // simulates a network failure
     void set_capability(const Capability& capability);  // replace/add by id (granted is computed)
     void set_method_delay(const std::string& method, std::chrono::milliseconds delay);
+    // Draft 1.2 (PROTOCOL.md 10.6): replaces the simulated disks of fixtures/disks.json, same shape as its "disks":
+    // {NAME: {"free_bytes": N, "total_bytes": N}}, or {NAME: {"fails": true}} for a read that fails. A disk left
+    // out is absent.
+    void set_disks(nlohmann::json disks);
     // Simulates the console's homebrew provider being replaced: hello `provider` and system.getInfo `provider`.
     void set_provider(const ProviderInfo& provider);
     std::optional<std::string> pending_pairing_code() const;

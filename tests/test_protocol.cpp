@@ -280,6 +280,20 @@ TEST_CASE(draft_1_2_discovery_probe) {
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
 }
 
+// Draft 1.2 (PROTOCOL.md 10.6): a scope every default pairing has; a closed list of names, never a path.
+TEST_CASE(draft_1_2_storage_space) {
+    for (auto kind : {ClientKind::Tv, ClientKind::Desktop}) CHECK(default_scopes(kind).has(Scope::ReadTelemetry));
+    CHECK(*find_method("storage.getSpace")->scope == Scope::ReadTelemetry);
+    CHECK_EQ(find_method("storage.getSpace")->capability, "storage.space");
+    CHECK(!find_method("storage.getSpace")->allowed_before_login);
+    CHECK(std::size(kDiskNames) == 10);
+    for (auto name : kDiskNames) CHECK(is_valid_disk_name(name));
+    for (std::string_view bad : {std::string_view(""), std::string_view("/user"), std::string_view("/mnt/usb0"), std::string_view("usb"),
+                                 std::string_view("usb8"), std::string_view("usb00"), std::string_view("USB0"), std::string_view("internal "),
+                                 std::string_view("internal\0", 9), std::string_view("m2")})
+        CHECK(!is_valid_disk_name(bad));
+}
+
 TEST_CASE(capability_and_job_json) {
     Capability c;
     c.id = "telemetry.metrics";

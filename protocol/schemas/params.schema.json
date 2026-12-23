@@ -726,6 +726,25 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "storage.getSpace"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/storage.getSpace"
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -1175,6 +1194,19 @@
     "discovery.probe": {
       "type": "object",
       "properties": {}
+    },
+    "storage.getSpace": {
+      "type": "object",
+      "properties": {
+        "disk": {
+          "description": "Draft 1.2, PROTOCOL.md 10.6: a name from a fixed list, never a path.",
+          "type": "string",
+          "pattern": "^(internal|external|usb[0-7])$"
+        }
+      },
+      "required": [
+        "disk"
+      ]
     }
   }
 }

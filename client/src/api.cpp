@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Typed domain APIs and their result parsers.
+#include <limits>
 #include <stdexcept>
 
 #include "nova/client.hpp"
 #include "nova/protocol/crypto.hpp"
+#include "nova/protocol/envelope.hpp"
 #include "parse.hpp"
 
 namespace nova {
@@ -119,6 +121,20 @@ Metric parse_metric(const json& j) {
     return m;
 }
 
+DiskSpace parse_disk_space(const json& j) {
+    DiskSpace d;
+    d.disk = str(j, "disk");
+    d.available = j.at("available").get<bool>();
+    if (!d.available) return d;
+    const json &free = j.at("free_bytes"), &total = j.at("total_bytes");
+    if (!free.is_number_unsigned() || !total.is_number_unsigned()) throw std::runtime_error("malformed disk space");
+    d.free_bytes = free.get<std::uint64_t>();
+    d.total_bytes = total.get<std::uint64_t>();
+    if (*d.free_bytes > *d.total_bytes || *d.total_bytes > std::uint64_t(std::numeric_limits<std::int64_t>::max()))
+        throw std::runtime_error("disk space out of range");
+    return d;
+}
+
 Profile parse_profile(const json& j) {
     return Profile{str(j, "id"), opt_str(j, "name"), opt_str(j, "description"), opt_bool(j, "active")};
 }
@@ -229,6 +245,19 @@ Future<Job> PluginsApi::set_enabled(const std::string& id, bool enabled, CallOpt
 Future<std::vector<Metric>> TelemetryApi::get_metrics() {
     return typed<std::vector<Metric>>(c_, "telemetry.getMetrics", {}, {},
                                       [](const json& j) { return parse_list<Metric>(j, "metrics", parse_metric); });
+}
+
+Future<DiskSpace> StorageApi::get_space(const std::string& disk) {
+    if (!protocol::is_valid_disk_name(disk)) {
+        std::promise<Result<DiskSpace>> refused;
+        refused.set_value(make_error(ErrorCode::InvalidRequest, "unknown disk name"));
+        return refused.get_future();
+    }
+    return typed<DiskSpace>(c_, "storage.getSpace", json{{"disk", disk}}, {}, [disk](const json& j) {
+        auto d = parse_disk_space(j);
+        if (d.disk != disk) throw std::runtime_error("answer for another disk");
+        return d;
+    });
 }
 
 Future<std::vector<Profile>> ProfilesApi::list() {

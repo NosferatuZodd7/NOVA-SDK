@@ -121,6 +121,13 @@ struct Metric {
     std::string source;
 };
 
+// Draft 1.2 (PROTOCOL.md §10.6). Both numbers are set when the disk is available and neither when it is not.
+struct DiskSpace {
+    std::string disk;
+    bool available = false;
+    std::optional<std::uint64_t> free_bytes, total_bytes;
+};
+
 struct Profile {
     std::string id, name, description;
     bool active = false;

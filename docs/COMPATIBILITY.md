@@ -8,6 +8,11 @@ accepts any `1.x` from the Bridge. Minor versions are additive; the SDK
 ignores unknown fields, decodes unknown error codes as `ErrorCode::Unknown`
 and keeps unknown capabilities in the manifest.
 
+A method may be newer than the Bridge. Look for its capability first
+(`client.capability("storage.space")`: absent, or not `supported`, means that
+this Bridge does not offer it); an older Bridge answers `METHOD_NOT_FOUND`,
+which is not a failure.
+
 ## SDK (SemVer)
 
 The SDK follows Semantic Versioning. While the version is `0.y.z`, minor

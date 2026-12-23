@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <map>
 #include <memory>
@@ -300,6 +301,7 @@ public:
                 klog_checks(*s, draft);
                 notify_checks(*s, draft);
                 discovery_checks(*s, draft);
+                space_checks(*s);
             }
             revoke_draft(draft);
         } else {
@@ -309,7 +311,7 @@ public:
                                    "seq.replay", "seq.non_increasing", "capabilities.manifest", "scope.denied",
                                    "jobs.lifecycle", "events.subscribe", "events.subscribe_result",
                                    "events.subscription_limit", "files.check_order", "klog.check_order",
-                                   "notify.check_order"})
+                                   "notify.check_order", "space.params"})
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
         provider_checks(creds);
@@ -1620,6 +1622,63 @@ private:
         if (!o_.limits) return;
         auto again = call(*s, "discovery.probe", json::object());
         expect("discovery.rate_limit", again.rate_limited_with_retry_after(), "expected RATE_LIMITED with retry_after_ms, got " + again.describe());
+    }
+
+    // ------------------------------------------------------------ draft 1.2: free space (PROTOCOL.md 10.6)
+    // READ_TELEMETRY is a default scope, so the main device asks. Which disks are there is up to the console.
+
+    void space_checks(Session& s) {
+        const char* const kMethod = "storage.getSpace";
+        auto cap = find_cap("storage.space");
+        if (!cap || !cap->supported) {
+            auto r = call(s, kMethod, {{"disk", "/"}});  // support comes before params; an older Bridge has no such method
+            expect("space.unsupported",
+                   r.is_error(proto::ErrorCode::CapabilityUnsupported) || (!cap && r.is_error(proto::ErrorCode::MethodNotFound)),
+                   "expected CAPABILITY_UNSUPPORTED, got " + r.describe());
+            return add("space.disks", Status::Skip, "capability storage.space not supported");
+        }
+        auto anonymous = open();
+        if (anonymous) expect_error("space.needs_login", call(*anonymous, kMethod, {{"disk", "internal"}}), proto::ErrorCode::Unauthenticated);
+        std::vector<std::string> wrong;
+        for (const json& p : {json::object(), json{{"disk", nullptr}}, json{{"disk", 0}}, json{{"disk", json::array({"internal"})}},
+                              json{{"disk", ""}}, json{{"disk", "/user"}}, json{{"disk", "/mnt/usb0"}}, json{{"disk", "../usb0"}},
+                              json{{"disk", "usb8"}}, json{{"disk", "usb00"}}, json{{"disk", "USB0"}}, json{{"disk", "internal "}},
+                              json{{"disk", std::string("internal\0", 9)}}, json{{"disk", "conformance-nonexistent"}}}) {
+            auto rr = call(s, kMethod, p);
+            if (!rr.is_error(proto::ErrorCode::InvalidRequest)) wrong.push_back(p.dump() + " -> " + rr.describe());
+            else if (p.value("disk", json()) == "conformance-nonexistent" && rr.resp.error.message.find("nonexistent") != std::string::npos)
+                wrong.push_back("the error repeats the name that was sent");
+        }
+        expect("space.params", wrong.empty(), "expected INVALID_REQUEST: " + join(wrong));
+        wrong.clear();
+        std::vector<std::string> there;
+        int absent = 0, failed = 0;
+        for (auto name : proto::kDiskNames) {
+            const std::string disk(name);
+            auto rr = call(s, kMethod, {{"disk", disk}});
+            if (rr.is_error(proto::ErrorCode::CapabilityUnavailable)) {  // the read failed: never a made-up number
+                ++failed;
+                continue;
+            }
+            const json r = rr.ok() ? rr.resp.result : json();
+            const json available = r.is_object() ? r.value("available", json()) : json();
+            const bool numbers = r.is_object() && (r.contains("free_bytes") || r.contains("total_bytes"));
+            if (!available.is_boolean() || r.value("disk", json()) != disk) {
+                wrong.push_back(disk + " -> " + (rr.ok() ? r.dump() : rr.describe()));
+            } else if (!available.get<bool>()) {
+                ++absent;
+                if (numbers) wrong.push_back(disk + " is not available but has a number: " + r.dump());
+            } else {
+                const json f = r.value("free_bytes", json()), t = r.value("total_bytes", json());
+                there.push_back(disk);
+                if (!f.is_number_unsigned() || !t.is_number_unsigned() || f.get<std::uint64_t>() > t.get<std::uint64_t>() ||
+                    t.get<std::uint64_t>() > std::uint64_t(INT64_MAX))
+                    wrong.push_back(disk + " needs integers 0 <= free_bytes <= total_bytes < 2^63: " + r.dump());
+            }
+        }
+        expect("space.disks", wrong.empty(), join(wrong),
+               "available: " + (there.empty() ? "none" : join(there)) + "; " + std::to_string(absent) + " absent, " +
+                   std::to_string(failed) + " failed to read");
     }
 
     // PROTOCOL.md 10.4: auth.pair.begin may say where the code is; "screen" means entering it approves the
