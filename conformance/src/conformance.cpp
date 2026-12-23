@@ -1667,6 +1667,7 @@ private:
                 wrong.push_back(disk + " -> " + (rr.ok() ? r.dump() : rr.describe()));
             } else if (!available.get<bool>()) {
                 ++absent;
+                if (disk == "internal") wrong.push_back("internal is never absent: a read that fails is CAPABILITY_UNAVAILABLE");
                 if (numbers) wrong.push_back(disk + " is not available but has a number: " + r.dump());
             } else {
                 const json f = r.value("free_bytes", json()), t = r.value("total_bytes", json());

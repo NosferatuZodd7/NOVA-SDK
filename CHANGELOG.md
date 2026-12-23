@@ -29,7 +29,9 @@ The contract text changed (PROTOCOL.md), hence the version bump.
 ### Added (draft 1.2, not released, needs hardware test)
 - `storage.getSpace {disk}` (PROTOCOL.md §10.6): free and total bytes of one disk, by a name from a fixed list
   (`internal`, `external`, `usb0`..`usb7`), never a path. Capability `storage.space`, scope `READ_TELEMETRY` (a
-  default, so no new pairing). An absent disk is `available: false` with no number. NOVA-SDK:
+  default, so no new pairing). An absent disk is `available: false` with no number; `internal` is never absent
+  (`CAPABILITY_UNAVAILABLE`; an `available: false` for it is `PROTOCOL_ERROR`). A drive that does not answer costs its
+  own requests 2 s and delays no other disk. NOVA-SDK:
   `nova::protocol::kDiskNames`, `is_valid_disk_name`; client `storage().get_space(disk)` → `DiskSpace` (another
   name is not sent; an answer for another disk, or with impossible numbers, is `PROTOCOL_ERROR`). Mock Bridge:
   `fixtures/disks.json`, `MockBridge::set_disks`. Conformance: `space.unsupported` or `space.needs_login`,

@@ -125,7 +125,10 @@ DiskSpace parse_disk_space(const json& j) {
     DiskSpace d;
     d.disk = str(j, "disk");
     d.available = j.at("available").get<bool>();
-    if (!d.available) return d;
+    if (!d.available) {
+        if (d.disk == "internal") throw std::runtime_error("the internal disk is never absent");
+        return d;
+    }
     const json &free = j.at("free_bytes"), &total = j.at("total_bytes");
     if (!free.is_number_unsigned() || !total.is_number_unsigned()) throw std::runtime_error("malformed disk space");
     d.free_bytes = free.get<std::uint64_t>();

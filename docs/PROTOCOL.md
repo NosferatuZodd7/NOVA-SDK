@@ -819,16 +819,31 @@ include, so a device that is already paired needs no new pairing.
   reads them as 64-bit integers. `free_bytes` is what is left without the
   system's own reserve, so it may be less than the console's settings show; 0
   means that the disk is there and full.
-- The disk is not there → `{disk, available: false}`, with neither number. A
-  provider never answers 0 for a missing disk, and never another disk's
-  numbers: they count only when the file system they describe is mounted
-  exactly at that disk's place, as the same system call says. A place that does
-  not exist has no disk.
-- The read fails, or its numbers overflow or contradict each other →
-  `CAPABILITY_UNAVAILABLE` (retryable). The provider goes on serving every
-  other method. It reads one disk at a time, and a request waits at most 2 s,
-  for its turn and for its disk; one that waits longer (a drive that does not
-  answer) gets the same error.
+- The disk is not there → `{disk, available: false}`, with neither number, for
+  `external` and `usb0`..`usb7` only. A provider never answers 0 for a missing
+  disk, and never another disk's numbers. Every console has its `internal`
+  disk: it is never `available: false`, and a client treats that answer as a
+  protocol error.
+- What counts, from one system call about the disk's place, which also says
+  where the file system it describes is mounted:
+
+  | | `internal` | `external`, `usb0`..`usb7` |
+  |---|---|---|
+  | a file system is mounted exactly there | the numbers | the numbers |
+  | another file system answers (nothing is mounted there) | `CAPABILITY_UNAVAILABLE` | `available: false` |
+  | the place does not exist (`ENOENT`) | `CAPABILITY_UNAVAILABLE` | `available: false` |
+  | the call fails in any other way | `CAPABILITY_UNAVAILABLE` | `CAPABILITY_UNAVAILABLE` |
+  | the numbers overflow or contradict each other | `CAPABILITY_UNAVAILABLE` | `CAPABILITY_UNAVAILABLE` |
+
+- `CAPABILITY_UNAVAILABLE` is retryable, and the provider goes on serving every
+  other method.
+- A drive may never answer. Each request gets its answer or
+  `CAPABILITY_UNAVAILABLE` about 2 s after it arrived, also the one that started
+  the read. The wait is per disk: a drive that does not answer delays no other
+  disk and no other method, on the same connection either, so the answers may
+  come out of order (§4.3). A provider keeps at most one read per disk, whatever
+  clients ask; requests that arrive meanwhile share its answer, and once it ends
+  the disk answers again.
 - Read-only: nothing on the disk is opened, listed, created or changed.
 - No event: a client asks when it shows the value and when its user asks again,
   and at most once a minute by itself.

@@ -339,8 +339,9 @@ struct MockBridge::Impl {
         if (it == req.params.end() || !it->is_string() || !proto::is_valid_disk_name(it->get_ref<const std::string&>()))
             throw Fail(ErrorCode::InvalidRequest, "disk must be internal, external or usb0..usb7");
         auto d = disks.find(it->get<std::string>());
-        if (d == disks.end()) return {{"disk", *it}, {"available", false}};
-        if (d->value("fails", false)) throw Fail(ErrorCode::CapabilityUnavailable, "the disk could not be read");
+        const bool absent = d == disks.end();
+        if (absent && *it != "internal") return {{"disk", *it}, {"available", false}};
+        if (absent || d->value("fails", false)) throw Fail(ErrorCode::CapabilityUnavailable, "the disk could not be read");
         return {{"disk", *it}, {"available", true}, {"free_bytes", d->at("free_bytes")}, {"total_bytes", d->at("total_bytes")}};
     }
 

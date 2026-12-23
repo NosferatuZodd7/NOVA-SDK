@@ -781,6 +781,7 @@ TEST_CASE(storage_space) {
     env.bridge.set_disks({{"usb7", {{"free_bytes", INT64_MAX}, {"total_bytes", INT64_MAX}}}});
     CHECK(!await(c.storage().get_space("usb0"))->available);
     CHECK(await(c.storage().get_space("usb7"))->free_bytes == std::uint64_t(INT64_MAX));
+    CHECK(await(c.storage().get_space("internal")).code() == ErrorCode::CapabilityUnavailable);  // never absent
     // Turned off on the console, as every console is until its config says otherwise.
     Capability off = *c.capability("storage.space");
     off.supported = off.available = false;
@@ -810,8 +811,8 @@ TEST_CASE(storage_space_from_other_bridges) {
     auto success = [&](json result) { answer({{"status", "success"}, {"result", std::move(result)}}); };
     success({{"disk", "internal"}, {"available", true}, {"free_bytes", 5}, {"total_bytes", 5}, {"new_member", 1}});
     CHECK(await(c.storage().get_space("internal"))->total_bytes == 5u);
-    success({{"disk", "internal"}, {"available", false}, {"free_bytes", 0}, {"total_bytes", 0}});
-    CHECK(!await(c.storage().get_space("internal"))->free_bytes);
+    success({{"disk", "usb0"}, {"available", false}, {"free_bytes", 0}, {"total_bytes", 0}});
+    CHECK(!await(c.storage().get_space("usb0"))->free_bytes);
     for (const json& wrong : {json{{"disk", "usb0"}, {"available", true}, {"free_bytes", 1}, {"total_bytes", 2}},
                               json{{"disk", "internal"}, {"available", true}, {"free_bytes", 3}, {"total_bytes", 2}},
                               json{{"disk", "internal"}, {"available", true}, {"free_bytes", -1}, {"total_bytes", 2}},
@@ -819,6 +820,7 @@ TEST_CASE(storage_space_from_other_bridges) {
                               json{{"disk", "internal"}, {"available", true}, {"free_bytes", 1}, {"total_bytes", std::uint64_t(INT64_MAX) + 1}},
                               json{{"disk", "internal"}, {"available", true}, {"free_bytes", 1}},
                               json{{"disk", "internal"}, {"available", true}},
+                              json{{"disk", "internal"}, {"available", false}},
                               json{{"disk", "internal"}}}) {
         success(wrong);
         CHECK(await(c.storage().get_space("internal")).code() == ErrorCode::ProtocolError);

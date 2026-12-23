@@ -81,7 +81,7 @@ public:
     void set_method_delay(const std::string& method, std::chrono::milliseconds delay);
     // Draft 1.2 (PROTOCOL.md 10.6): replaces the simulated disks of fixtures/disks.json, same shape as its "disks":
     // {NAME: {"free_bytes": N, "total_bytes": N}}, or {NAME: {"fails": true}} for a read that fails. A disk left
-    // out is absent.
+    // out is absent; internal left out fails, because it is never absent.
     void set_disks(nlohmann::json disks);
     // Simulates the console's homebrew provider being replaced: hello `provider` and system.getInfo `provider`.
     void set_provider(const ProviderInfo& provider);
