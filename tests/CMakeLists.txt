@@ -40,6 +40,13 @@ foreach(_release 0.1.0-dev.12 0.1.0-local v0.1.0-dev.12)
   file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/fixtures-${_release}/system.json "${_with}")
 endforeach()
 
+if(TARGET nova_client)
+  nova_add_test(test_limits nova::client)
+  target_include_directories(test_limits PRIVATE ${PROJECT_SOURCE_DIR}/client/src)  # socket_util.hpp
+  add_test(NAME client.limits COMMAND test_limits)
+  set_tests_properties(client.limits PROPERTIES TIMEOUT 120)
+endif()
+
 if(TARGET nova_mock_bridge)
   nova_add_test(test_integration nova::mock_bridge)
   target_compile_definitions(test_integration PRIVATE NOVA_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/fixtures"

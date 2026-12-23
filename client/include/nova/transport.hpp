@@ -21,7 +21,13 @@ struct Endpoint {
 
 // Thread-safety contract: send() may be called from several threads (the
 // client serializes them anyway), receive() from one thread only, close()
-// from any thread at any time and must unblock a pending receive().
+// from any thread at any time and must unblock a pending connect() or
+// receive().
+// Limits: `timeout` is the total for the call, whatever the peer sends (pings,
+// half messages). send() and close() must not wait for the peer: a request ends
+// at its limit only if they return. The built-in WebSocket transport keeps what
+// the socket does not take (at most 16 MiB, then send() returns false) and
+// receive() sends it.
 class ITransport {
 public:
     enum class RecvStatus { Message, Timeout, Closed };
@@ -35,8 +41,7 @@ public:
 
 using TransportFactory = std::function<std::unique_ptr<ITransport>()>;
 
-// RFC 6455 over TCP (POSIX sockets: Linux, macOS, BSD). On Windows connect()
-// currently fails with TRANSPORT_ERROR (winsock port is a TODO).
+// RFC 6455 over TCP (POSIX sockets: Linux, macOS, BSD; Winsock on Windows).
 std::unique_ptr<ITransport> make_websocket_transport();
 
 // Server side of an in-process transport (implemented by the mock Bridge).

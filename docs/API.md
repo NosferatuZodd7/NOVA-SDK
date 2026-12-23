@@ -112,6 +112,11 @@ co.idempotency_key = "report-42";    // for job-starting methods
 auto j = client.call("diagnostics.getReport", nlohmann::json::object(), co).get();
 ```
 
+The limit is a total, from the call to its answer: nothing the server sends
+(pings, events, half messages) prolongs it, and neither does a server that does
+not read. The same holds for `connect_timeout` (open, hello and login), except
+for resolving a host name.
+
 ### Events and jobs
 
 ```cpp
@@ -127,8 +132,9 @@ re-read state (e.g. `jobs().get`) after `Authenticated` is reported again.
 
 ### Threading rules
 
-- All `Client` methods are thread-safe; `connect()`/`disconnect()` should not
-  race each other.
+- All `Client` methods are thread-safe. `disconnect()` from another thread ends
+  a `connect()` in progress; wait for that `connect()` to return before calling
+  `connect()` on the same `Client` again.
 - Futures are fulfilled and callbacks run on the client's I/O thread. Do not
   block there and never wait on another `nova::Future` inside a callback.
 - Objects captured by handlers must outlive the `Client` (or call
@@ -149,7 +155,7 @@ at that moment fails with `SESSION_EXPIRED`, or with `TRANSPORT_ERROR` when it
 races the close. The client then reconnects and logs
 in the same way. A Bridge that is full answers HTTP 503: the transport error has
 `details.http_status` 503 and `details.retry_after_ms`, and the reconnect waits
-at least that long.
+at least that long (at most 300 s).
 
 ### Transports
 
@@ -157,6 +163,9 @@ at least that long.
 `make_websocket_transport()` (POSIX TCP + RFC 6455) and
 `make_inprocess_transport(InProcessServer&)`. Supply your own through
 `ConnectionOptions::transport_factory` (it is called again on every reconnect).
+Its `send()` and `close()` must not wait for the peer, and `close()` must end a
+pending `connect()` or `receive()` (see the header), or limits and
+`disconnect()` wait with it.
 
 ### ConsoleProvider
 

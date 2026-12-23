@@ -42,7 +42,7 @@ Windows notes for hosts:
 - Not confirmed: whether `shutdown()` on a socket wakes a `select()` that
   another thread is waiting in. The SDK does not rely on it: its waits last at
   most 100 ms at a time and check for a close in between, so `close()` ends a
-  pending `ITransport::receive()` within about 100 ms (tested in CI).
+  pending `ITransport::connect()` or `receive()` within about 100 ms (tested in CI).
 
 ## Dependencies
 
