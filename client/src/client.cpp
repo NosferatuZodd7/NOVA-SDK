@@ -70,11 +70,14 @@ std::optional<std::string> fresh_nonce() {
 }
 const char* const kNoRandom = "secure random source failed; nothing was sent";
 
-Result<Established> establish(const ConnectionOptions& opts, const std::optional<DeviceCredentials>& creds) {
+// `opened` gets the transport before it connects, so another thread can close it.
+Result<Established> establish(const ConnectionOptions& opts, const std::optional<DeviceCredentials>& creds,
+                              const std::function<void(std::shared_ptr<ITransport>)>& opened) {
     Established e;
     e.transport = opts.transport_factory ? std::shared_ptr<ITransport>(opts.transport_factory())
                                          : std::shared_ptr<ITransport>(make_websocket_transport());
     if (!e.transport) return make_error(ErrorCode::TransportError, "transport factory returned null");
+    opened(e.transport);
     auto deadline = Clock::now() + opts.connect_timeout;
     auto c = e.transport->connect(opts.endpoint, opts.connect_timeout);
     if (!c) return c.error();
@@ -145,6 +148,7 @@ struct Client::Impl {
     bool stopping = false;
     bool revoked = false;  // the server said this device was revoked: do not reconnect
     std::thread io;
+    std::shared_ptr<ITransport> connecting;  // while establish() runs: disconnect() closes it
     StateHandler state_handler;
     std::optional<ServerHello> hello;
     ScopeSet granted;
@@ -244,6 +248,18 @@ struct Client::Impl {
         return std::chrono::milliseconds((long long)(d * dist(rng)));
     }
 
+    Result<Established> open(const ConnectionOptions& o, const std::optional<DeviceCredentials>& c) {
+        auto r = establish(o, c, [this](std::shared_ptr<ITransport> t) {
+            std::lock_guard<std::mutex> lock(mu);
+            if (stopping) t->close();
+            connecting = std::move(t);
+        });
+        std::shared_ptr<ITransport> done;  // released outside the lock
+        std::lock_guard<std::mutex> lock(mu);
+        done.swap(connecting);
+        return r;
+    }
+
     // Returns false when the I/O thread should exit.
     bool reconnect() {
         {
@@ -266,7 +282,7 @@ struct Client::Impl {
                 if (cv.wait_for(lock, delay, [&] { return stopping; })) return false;
                 c = creds;
             }
-            auto e = establish(opts, c);
+            auto e = open(opts, c);
             {
                 std::lock_guard<std::mutex> lock(mu);
                 if (stopping) {
@@ -495,7 +511,7 @@ Result<void> Client::connect(const ConnectionOptions& options) {
         impl_->revoked = false;
     }
     impl_->set_state(ConnectionState::Connecting);
-    auto e = establish(options, options.credentials);
+    auto e = impl_->open(options, options.credentials);
     if (!e) {
         impl_->set_state(ConnectionState::Disconnected);
         return e.error();
@@ -508,12 +524,15 @@ Result<void> Client::connect(const ConnectionOptions& options) {
 
 void Client::disconnect() {
     std::thread io;
+    std::shared_ptr<ITransport> connecting;
     {
         std::lock_guard<std::mutex> lock(impl_->mu);
         impl_->stopping = true;
         impl_->cv.notify_all();
         io = std::move(impl_->io);
+        connecting = std::move(impl_->connecting);
     }
+    if (connecting) connecting->close();
     auto close_transport = [this] {
         std::shared_ptr<ITransport> t;
         {

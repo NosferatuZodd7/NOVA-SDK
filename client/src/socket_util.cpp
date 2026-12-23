@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "socket_util.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cstring>
 
@@ -52,6 +54,7 @@ std::string error_text(int code) {
 int last_error() { return ::WSAGetLastError(); }
 std::string resolve_error(int rc) { return error_text(rc); }  // getaddrinfo returns a WSA error code
 bool connect_pending(int code) { return code == WSAEWOULDBLOCK; }
+bool would_block(int code) { return code == WSAEWOULDBLOCK; }
 
 // Started once and left running: the process exit releases it.
 bool winsock_ready(std::string& err) {
@@ -72,14 +75,16 @@ void set_nonblocking(int fd, bool on) {
     ::ioctlsocket(to_socket(fd), FIONBIO, &mode);
 }
 // select(), not WSAPoll(): WSAPoll misses failed connects before Windows 10 2004.
-int wait_for(int fd, bool writable, int timeout_ms) {
-    fd_set set, errors;
-    FD_ZERO(&set);
+int wait_for(int fd, bool readable, bool writable, int timeout_ms) {
+    fd_set reads, writes, errors;
+    FD_ZERO(&reads);
+    FD_ZERO(&writes);
     FD_ZERO(&errors);
-    FD_SET(to_socket(fd), &set);
+    if (readable) FD_SET(to_socket(fd), &reads);
+    if (writable) FD_SET(to_socket(fd), &writes);
     FD_SET(to_socket(fd), &errors);  // a failed connect is reported here
     timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
-    int rc = ::select(0, writable ? nullptr : &set, writable ? &set : nullptr, &errors, timeout_ms < 0 ? nullptr : &tv);
+    int rc = ::select(0, &reads, &writes, &errors, timeout_ms < 0 ? nullptr : &tv);
     return rc > 0 ? 1 : rc;
 }
 int send_once(int fd, const char* data, std::size_t len) {
@@ -99,6 +104,7 @@ std::string error_text(int code) { return std::strerror(code); }
 int last_error() { return errno; }
 std::string resolve_error(int rc) { return ::gai_strerror(rc); }
 bool connect_pending(int code) { return code == EINPROGRESS; }
+bool would_block(int code) { return code == EAGAIN || code == EWOULDBLOCK; }
 bool winsock_ready(std::string&) { return true; }
 
 int open_socket(int family, int type, int protocol) { return ::socket(family, type | SOCK_CLOEXEC, protocol); }
@@ -107,8 +113,8 @@ void set_nonblocking(int fd, bool on) {
     int flags = ::fcntl(fd, F_GETFL, 0);
     ::fcntl(fd, F_SETFL, on ? flags | O_NONBLOCK : flags & ~O_NONBLOCK);
 }
-int wait_for(int fd, bool writable, int timeout_ms) {
-    pollfd p{fd, short(writable ? POLLOUT : POLLIN), 0};
+int wait_for(int fd, bool readable, bool writable, int timeout_ms) {
+    pollfd p{fd, short((readable ? POLLIN : 0) | (writable ? POLLOUT : 0)), 0};
     return ::poll(&p, 1, timeout_ms);
 }
 #if defined(MSG_NOSIGNAL)
@@ -133,7 +139,14 @@ void configure(int fd) {
 }
 }  // namespace
 
-int tcp_connect(const std::string& host, std::uint16_t port, int timeout_ms, std::string& err) {
+int tcp_connect(const std::string& host, std::uint16_t port, int timeout_ms, std::string& err,
+                const std::atomic<bool>* cancelled) {
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    auto left_ms = [](Clock::time_point until) {
+        return int(std::max<long long>(
+            0, std::chrono::duration_cast<std::chrono::milliseconds>(until - Clock::now()).count()));
+    };
     if (!winsock_ready(err)) return -1;
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
@@ -146,13 +159,19 @@ int tcp_connect(const std::string& host, std::uint16_t port, int timeout_ms, std
     }
     int fd = -1;
     err = "connection failed";
+    int addresses = 0;
+    for (addrinfo* ai = res; ai; ai = ai->ai_next) ++addresses;
     for (addrinfo* ai = res; ai; ai = ai->ai_next) {
+        // An equal share of what is left, so an address that does not answer leaves time for the next.
+        const auto until = Clock::now() + std::chrono::milliseconds(left_ms(deadline) / addresses--);
         fd = open_socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (fd < 0) continue;
         set_nonblocking(fd, true);
         rc = ::connect(to_socket(fd), ai->ai_addr, static_cast<socklen_t>(ai->ai_addrlen));
         if (rc != 0 && connect_pending(last_error())) {
-            rc = wait_for(fd, true, timeout_ms);
+            do {
+                rc = wait_for(fd, false, true, std::min(left_ms(until), 100));
+            } while (rc == 0 && left_ms(until) > 0 && !(cancelled && *cancelled));
             if (rc == 1) {
                 int so_err = 0;
                 socklen_t len = sizeof so_err;
@@ -257,17 +276,27 @@ bool send_all(int fd, const char* data, std::size_t len) {
     return true;
 }
 
-long recv_some(int fd, char* buf, std::size_t len) {
+void make_nonblocking(int fd) { set_nonblocking(fd, true); }
+
+long send_some(int fd, const char* data, std::size_t len) {
     for (;;) {
-        auto n = recv_once(fd, buf, len);
-        if (n < 0 && interrupted()) continue;
-        return long(n);
+        auto n = send_once(fd, data, len);
+        if (n >= 0) return long(n);
+        if (!interrupted()) return would_block(last_error()) ? kWouldBlock : -1;
     }
 }
 
-WaitResult wait_readable(int fd, int timeout_ms) {
+long recv_some(int fd, char* buf, std::size_t len) {
     for (;;) {
-        int rc = wait_for(fd, false, timeout_ms < 0 ? 0 : timeout_ms);
+        auto n = recv_once(fd, buf, len);
+        if (n >= 0) return long(n);
+        if (!interrupted()) return would_block(last_error()) ? kWouldBlock : -1;
+    }
+}
+
+WaitResult wait_readable(int fd, int timeout_ms, bool or_writable) {
+    for (;;) {
+        int rc = wait_for(fd, true, or_writable, timeout_ms < 0 ? 0 : timeout_ms);
         if (rc < 0 && interrupted()) continue;
         if (rc < 0) return WaitResult::Error;
         return rc == 0 ? WaitResult::Timeout : WaitResult::Ready;

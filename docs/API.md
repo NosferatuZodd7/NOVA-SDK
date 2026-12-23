@@ -112,6 +112,11 @@ co.idempotency_key = "report-42";    // for job-starting methods
 auto j = client.call("diagnostics.getReport", nlohmann::json::object(), co).get();
 ```
 
+The limit is a total, from the call to its answer: nothing the server sends
+(pings, events, half messages) prolongs it, and neither does a server that does
+not read. The same holds for `connect_timeout` (open, hello and login), except
+for resolving a host name.
+
 ### Events and jobs
 
 ```cpp
@@ -157,6 +162,9 @@ at least that long.
 `make_websocket_transport()` (POSIX TCP + RFC 6455) and
 `make_inprocess_transport(InProcessServer&)`. Supply your own through
 `ConnectionOptions::transport_factory` (it is called again on every reconnect).
+Its `send()` and `close()` must not wait for the peer, and `close()` must end a
+pending `connect()` or `receive()` (see the header), or limits and
+`disconnect()` wait with it.
 
 ### ConsoleProvider
 

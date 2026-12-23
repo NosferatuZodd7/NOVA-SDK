@@ -32,6 +32,13 @@ if(Python3_Interpreter_FOUND)
            COMMAND ${Python3_EXECUTABLE} -I ${PROJECT_SOURCE_DIR}/protocol/testvectors/gen_v2_draft.py --check)
 endif()
 
+if(TARGET nova_client)
+  nova_add_test(test_limits nova::client)
+  target_include_directories(test_limits PRIVATE ${PROJECT_SOURCE_DIR}/client/src)  # socket_util.hpp
+  add_test(NAME client.limits COMMAND test_limits)
+  set_tests_properties(client.limits PROPERTIES TIMEOUT 120)
+endif()
+
 if(TARGET nova_mock_bridge)
   nova_add_test(test_integration nova::mock_bridge)
   target_compile_definitions(test_integration PRIVATE NOVA_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/fixtures")
