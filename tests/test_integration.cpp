@@ -1329,7 +1329,7 @@ TEST_CASE(console_notify_limits_and_private_text) {
         return await(c.call("console.notify", {{"text", text}}));
     };
     CHECK(notify(env.tv(), "hi").code() == ErrorCode::PermissionDenied);
-    const auto a = device("a"), b = device("b");
+    const auto a = device("a"), b = device("PC 192.0.2.10");  // b's name looks private: left out, not a refusal
     for (const char* text : {"from 192.0.2.10", "Code 123456", "/data/a.pkg", "\n"}) {
         auto r = notify(a, text);
         CHECK(r.code() == ErrorCode::InvalidRequest);
@@ -1345,7 +1345,7 @@ TEST_CASE(console_notify_limits_and_private_text) {
     std::lock_guard<std::mutex> lock(mu);
     REQUIRE(screen.size() == 6u);
     CHECK_EQ(screen[0], "NOVA (a): 100%s %n");
-    CHECK_EQ(screen[5], "NOVA (b): ok");
+    CHECK_EQ(screen[5], "NOVA: ok");
 }
 
 NOVA_TEST_MAIN()

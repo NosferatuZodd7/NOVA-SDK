@@ -1,5 +1,5 @@
 {
-  "_comment": "Draft 1.2 console.notify text rule (PROTOCOL.md section 10.3): shown = 'NOVA (' + clean(client_name) + '): ' + trim_spaces(clean(text)); null = INVALID_REQUEST (text over 120 code points before cleaning, nothing displayable left, or a cleaned and trimmed text that looks private: redaction v1 of section 10.5 would change it, or it has a run of exactly six ASCII digits). clean() is the display-safe rule of section 4.2. For independent review.",
+  "_comment": "Draft 1.2 console.notify text rule (PROTOCOL.md section 10.3): shown = 'NOVA (' + clean(client_name) + '): ' + trim_spaces(clean(text)), or 'NOVA: ' + trim_spaces(clean(text)) when clean(client_name) is empty, only spaces or looks private (the name never refuses the notice); null = INVALID_REQUEST (text over 120 code points before cleaning, nothing displayable left, or a cleaned and trimmed text that looks private: redaction v1 of section 10.5 would change it, or it has a run of exactly six ASCII digits). clean() is the display-safe rule of section 4.2. For independent review.",
   "version": 1,
   "max_text_code_points": 120,
   "cases": [
@@ -172,10 +172,76 @@
       "shown": "NOVA (OrbisLink): 1234567 files"
     },
     {
-      "name": "six digits in the client name are not the text's",
+      "name": "six digits in the client name: name left out",
       "client_name": "app 123456",
       "text": "ok",
-      "shown": "NOVA (app 123456): ok"
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "account in the client name: name left out",
+      "client_name": "user@example",
+      "text": "ok",
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "MAC address in the client name: name left out",
+      "client_name": "PC 00:00:5e:00:53:01",
+      "text": "ok",
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "IPv4 address in the client name: name left out",
+      "client_name": "OrbisLink (192.0.2.10)",
+      "text": "ok",
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "IPv6 address in the client name: name left out",
+      "client_name": "2001:db8::1",
+      "text": "ok",
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "path in the client name: name left out",
+      "client_name": "/home/user",
+      "text": "ok",
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "long hexadecimal run in the client name: name left out",
+      "client_name": "0011223344556677",
+      "text": "ok",
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "serial-like word in the client name joined by cleaning: name left out",
+      "client_name": "PC AB12C\u202eD34EF",
+      "text": "ok",
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "only control and bidi characters in the client name: name left out",
+      "client_name": "\u0007\u202e",
+      "text": "ok",
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "only spaces in the client name: name left out",
+      "client_name": "   ",
+      "text": "ok",
+      "shown": "NOVA: ok"
+    },
+    {
+      "name": "a private client name does not let a private text pass",
+      "client_name": "user@example",
+      "text": "Code 123456",
+      "shown": null
+    },
+    {
+      "name": "brackets and a colon in the client name kept",
+      "client_name": "Room: TV (left)",
+      "text": "ok",
+      "shown": "NOVA (Room: TV (left)): ok"
     }
   ]
 }

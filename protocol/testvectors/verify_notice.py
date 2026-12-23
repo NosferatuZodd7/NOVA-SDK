@@ -34,7 +34,10 @@ def shown(name: str, text: str, limit: int):
     if len(text) > limit:
         return None
     t = display_safe(text).strip(" ")
-    return f"NOVA ({display_safe(name)}): {t}" if t and not looks_private(t) else None
+    if not t or looks_private(t):
+        return None
+    n = display_safe(name)
+    return f"NOVA ({n}): {t}" if n.strip(" ") and not looks_private(n) else f"NOVA: {t}"
 
 
 def main() -> int:
