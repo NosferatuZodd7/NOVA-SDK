@@ -132,8 +132,9 @@ re-read state (e.g. `jobs().get`) after `Authenticated` is reported again.
 
 ### Threading rules
 
-- All `Client` methods are thread-safe; `connect()`/`disconnect()` should not
-  race each other.
+- All `Client` methods are thread-safe. `disconnect()` from another thread ends
+  a `connect()` in progress; wait for that `connect()` to return before calling
+  `connect()` on the same `Client` again.
 - Futures are fulfilled and callbacks run on the client's I/O thread. Do not
   block there and never wait on another `nova::Future` inside a callback.
 - Objects captured by handlers must outlive the `Client` (or call

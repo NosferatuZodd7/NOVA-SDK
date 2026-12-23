@@ -41,8 +41,7 @@ public:
 
 using TransportFactory = std::function<std::unique_ptr<ITransport>()>;
 
-// RFC 6455 over TCP (POSIX sockets: Linux, macOS, BSD). On Windows connect()
-// currently fails with TRANSPORT_ERROR (winsock port is a TODO).
+// RFC 6455 over TCP (POSIX sockets: Linux, macOS, BSD; Winsock on Windows).
 std::unique_ptr<ITransport> make_websocket_transport();
 
 // Server side of an in-process transport (implemented by the mock Bridge).
