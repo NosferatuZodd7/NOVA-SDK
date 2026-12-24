@@ -159,7 +159,7 @@ struct MockBridge::Impl {
         bool enable = false;
         Clock::time_point idem_expiry;
         int step = 0;
-        bool cancel = false;  // jobs.cancel came while it ran: the next step ends it
+        bool cancel = false;  // jobs.cancel came: the next step ends it
     };
 
     MockBridgeConfig cfg;
@@ -535,7 +535,8 @@ struct MockBridge::Impl {
 
     // ---------------------------------------------------------------- jobs
 
-    json start_job(const proto::Request& req, const std::string& kind, const std::string& target, bool enable) {
+    json start_job(const proto::Request& req, const std::string& kind, const std::string& target, bool enable,
+                   std::vector<std::function<void()>>& after) {
         if (req.idempotency_key) {
             for (auto& [id, j] : jobs)
                 if (j.method == req.method && j.idem_key == *req.idempotency_key && Clock::now() < j.idem_expiry)
@@ -563,7 +564,7 @@ struct MockBridge::Impl {
                     job_order.erase(it);
                     break;
                 }
-        schedule(0ms, [this, id] { step_job(id); });  // starts at once, as with a free worker
+        after.push_back([this, id] { step_job(id); });  // it runs as soon as the answer is out: no client sees it wait
         return proto::to_json(rec.job);
     }
 
@@ -697,7 +698,7 @@ struct MockBridge::Impl {
             bool found = false;
             for (const auto& p : plugins["plugins"]) found = found || p["id"] == id;
             if (!found) throw Fail(ErrorCode::NotFound, "unknown plugin");
-            return start_job(req, "plugins.setEnabled", id, en.get<bool>());
+            return start_job(req, "plugins.setEnabled", id, en.get<bool>(), after);
         }
         if (m == "telemetry.getMetrics") {
             json metrics = telemetry["metrics"];
@@ -740,7 +741,7 @@ struct MockBridge::Impl {
                 if (level_rank(e.value("level", "info")) >= min_level) filtered.push_back(e);
             return make_page(filtered, off, lim);
         }
-        if (m == "diagnostics.getReport") return start_job(req, "diagnostics.report", "", false);
+        if (m == "diagnostics.getReport") return start_job(req, "diagnostics.report", "", false, after);
         if (m == "notifications.list") return {{"notifications", notifications["notifications"]}};
         if (m == "notifications.acknowledge") {
             std::string id = param_str(req, "id");
@@ -789,15 +790,7 @@ struct MockBridge::Impl {
                 if (sc && !c.scopes.has(*sc))
                     throw Fail(ErrorCode::PermissionDenied, "requires scope " + std::string(proto::to_string(*sc)));
                 if (proto::is_terminal(j.state)) throw Fail(ErrorCode::Conflict, "job already finished");
-                if (j.state == proto::JobState::Running) {  // PROTOCOL.md 7: it ends later, with job.cancelled
-                    it->second.cancel = true;
-                    return job_view(it->second, c);
-                }
-                j.state = proto::JobState::Cancelled;
-                j.phase = "cancelled";
-                j.updated_at = proto::now_timestamp();
-                json payload = proto::to_json(j);
-                after.push_back([this, payload, id] { broadcast("job.cancelled", payload, id); });
+                it->second.cancel = true;  // it runs: it ends later, with job.cancelled (PROTOCOL.md 7)
             }
             return job_view(it->second, c);
         }

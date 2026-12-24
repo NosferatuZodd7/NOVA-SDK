@@ -1060,7 +1060,6 @@ TEST_CASE(job_lifecycle_and_cancel) {
     // Cancel a running job: the answer still says running, the end comes with job.cancelled (PROTOCOL.md 7).
     auto j2 = await(c.plugins().set_enabled("sample.logger", true));
     REQUIRE(j2);
-    REQUIRE(wait_until([&] { return rec.count("job.started") == 2; }));
     auto cancelled = await(c.jobs().cancel(j2->job_id));
     REQUIRE(cancelled);
     CHECK(cancelled->state == JobState::Running);
