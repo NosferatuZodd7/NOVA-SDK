@@ -15,6 +15,10 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   `SystemInfo::bridge_release`, empty when absent, not a string or over 32 bytes. Mock Bridge: sent when `system.json`
   has it. Conformance: accepted absent, its form checked when present. The C ABI is unchanged.
 
+### Changed
+- Draft 1.2 files (PROTOCOL.md §10.1): what a client sees when a drive stops answering: `CAPABILITY_UNAVAILABLE` in
+  about 2 s, only for that root, and `files.roots_changed` at most once per root and check. No code changed.
+
 ### Fixed
 - nova-conformance: `jobs.cancel` failed now and then on a busy machine, when the Bridge answered `running` because the
   job was still stopping. That answer is accepted if the job then ends as `cancelled` within the job timeout

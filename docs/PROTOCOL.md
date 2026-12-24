@@ -648,7 +648,7 @@ data, 256 KiB per message).
 - Event `files.roots_changed` `{}` (§8): published when a root's `available`
   changes, when `free_bytes` of an available root appears, disappears or
   differs by at least 64 MiB (67108864 bytes) from the value at the last
-  event, at most once per provider check (NOVA checks every 5 s). Small
+  event, at most once per root and provider check (NOVA checks every 5 s). Small
   changes do not repeat the event; a client that shows free space re-reads
   `files.roots` when it needs the exact value.
 - `path`: absent, `null` or `""` means the root itself. Otherwise at most 1024
@@ -662,6 +662,12 @@ data, 256 KiB per message).
   the root is `NOT_FOUND`; the error does not say which.
 - Root errors, after the params check: unknown `root` → `NOT_FOUND`; a root
   that is not available now → `CAPABILITY_UNAVAILABLE` (retryable).
+- A drive may never answer (as in §10.6). Each `files.list` and `files.stat`
+  gets its answer or `CAPABILITY_UNAVAILABLE` about 2 s after it arrived; the
+  root is then `available: false` until its drive answers a later check. The
+  wait is per root: it delays no other root and no other method, on the same
+  connection either, so the answers may come out of order (§4.3). `files.roots`
+  never waits: it answers what the last check saw.
 - Entry = `{name, type: dir|file|symlink|other, size?, mtime?}`. `size` (bytes)
   is given for files; `mtime` is an ISO-8601 UTC timestamp. For the root itself
   `name` is `""`.
