@@ -105,6 +105,12 @@ if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_F
   add_test(NAME conformance.detects_failure
            COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --code 000000
                    -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --pairing-code 123456)
+  # A job that is cancelled only after the tool's wait (PROTOCOL.md 7) is a failure, not a pass.
+  add_test(NAME conformance.detects_late_cancel
+           COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --job-timeout-ms 300
+                   -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 4000)
+  set_tests_properties(conformance.detects_late_cancel PROPERTIES TIMEOUT 120
+                       PASS_REGULAR_EXPRESSION "FAIL jobs\\.cancel: ")
   # With these mock flags the capability-rejection, provider, revoke and draft 1.2 files/klog checks must run, not skip.
   set_tests_properties(conformance.mock PROPERTIES TIMEOUT 180
                        FAIL_REGULAR_EXPRESSION "SKIP (capabilities\\.|provider\\.|auth\\.revoke_self|files\\.|klog\\.|notify\\.|discovery\\.|space\\.)")

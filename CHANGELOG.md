@@ -16,6 +16,11 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   has it. Conformance: accepted absent, its form checked when present. The C ABI is unchanged.
 
 ### Fixed
+- nova-conformance: `jobs.cancel` failed now and then on a busy machine, when the Bridge answered `running` because the
+  job was still stopping. That answer is accepted if the job then ends as `cancelled` within the job timeout
+  (`--job-timeout-ms`, 30 s); a job that ends in any other way, or not in time, still fails. PROTOCOL.md §7 now says
+  what `jobs.cancel` answers and what a client has to wait for. The mock Bridge does the same as the NOVA Runtime: a
+  job starts at once, and cancelling one that runs answers `running`, with `job.cancelled` at its next step.
 - Client: the limit of a request is a total, from the call to its answer. Over TCP a server could stretch it for ever
   with pings, fragments of a message that never ends, or by not reading (a send, a pong or the close frame then
   blocked, and `disconnect()` with it). Now nothing received prolongs it and no send waits for the peer: what the

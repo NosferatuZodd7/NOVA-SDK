@@ -159,6 +159,7 @@ struct MockBridge::Impl {
         bool enable = false;
         Clock::time_point idem_expiry;
         int step = 0;
+        bool cancel = false;  // jobs.cancel came while it ran: the next step ends it
     };
 
     MockBridgeConfig cfg;
@@ -562,7 +563,7 @@ struct MockBridge::Impl {
                     job_order.erase(it);
                     break;
                 }
-        schedule(cfg.job_step_interval, [this, id] { step_job(id); });
+        schedule(0ms, [this, id] { step_job(id); });  // starts at once, as with a free worker
         return proto::to_json(rec.job);
     }
 
@@ -576,6 +577,10 @@ struct MockBridge::Impl {
             j.state = proto::JobState::Running;
             j.phase = "running";
             broadcast("job.started", proto::to_json(j), j.job_id);
+        } else if (r.cancel) {
+            j.state = proto::JobState::Cancelled;
+            j.phase = "cancelled";
+            return broadcast("job.cancelled", proto::to_json(j), j.job_id);
         } else {
             ++r.step;
             j.progress = std::min(1.0, double(r.step) / double(std::max(1, cfg.job_steps)));
@@ -784,6 +789,10 @@ struct MockBridge::Impl {
                 if (sc && !c.scopes.has(*sc))
                     throw Fail(ErrorCode::PermissionDenied, "requires scope " + std::string(proto::to_string(*sc)));
                 if (proto::is_terminal(j.state)) throw Fail(ErrorCode::Conflict, "job already finished");
+                if (j.state == proto::JobState::Running) {  // PROTOCOL.md 7: it ends later, with job.cancelled
+                    it->second.cancel = true;
+                    return job_view(it->second, c);
+                }
                 j.state = proto::JobState::Cancelled;
                 j.phase = "cancelled";
                 j.updated_at = proto::now_timestamp();

@@ -1057,12 +1057,13 @@ TEST_CASE(job_lifecycle_and_cancel) {
     CHECK(await(c.jobs().cancel(job->job_id)).code() == ErrorCode::Conflict);
     CHECK(await(c.jobs().get("job-404")).code() == ErrorCode::NotFound);
 
-    // Cancel a running job.
+    // Cancel a running job: the answer still says running, the end comes with job.cancelled (PROTOCOL.md 7).
     auto j2 = await(c.plugins().set_enabled("sample.logger", true));
     REQUIRE(j2);
+    REQUIRE(wait_until([&] { return rec.count("job.started") == 2; }));
     auto cancelled = await(c.jobs().cancel(j2->job_id));
     REQUIRE(cancelled);
-    CHECK(cancelled->state == JobState::Cancelled);
+    CHECK(cancelled->state == JobState::Running);
     CHECK(wait_until([&] { return rec.count("job.cancelled") == 1; }));
     std::this_thread::sleep_for(100ms);
     CHECK(await(c.jobs().get(j2->job_id))->state == JobState::Cancelled);

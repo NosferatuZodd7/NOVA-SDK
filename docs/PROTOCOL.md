@@ -493,7 +493,7 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | `notifications.list` / `notifications.acknowledge {id}` | `READ_SYSTEM` | `notifications` | |
 | `events.subscribe {events:[pattern]}` / `events.unsubscribe {events?:[pattern]}` | `READ_SYSTEM` | `events` | §8 |
 | `jobs.get {job_id}` / `jobs.list` | `READ_SYSTEM` | `jobs` | `result` only with the starting method's scope (§7) |
-| `jobs.cancel {job_id}` | `MANAGE_JOBS` + the starting method's scope (§7) | `jobs` | |
+| `jobs.cancel {job_id}` | `MANAGE_JOBS` + the starting method's scope (§7) | `jobs` | may answer `running`: wait for `job.cancelled` (§7) |
 | `files.roots` | `READ_FILES` | `files.read` | **draft 1.2** (§10.1) |
 | `files.list {root, path?, cursor?, limit?}` | `READ_FILES` | `files.read` | **draft 1.2**; paginated, `limit` ≤ 200 |
 | `files.stat {root, path?}` | `READ_FILES` | `files.read` | **draft 1.2** |
@@ -520,6 +520,22 @@ that started it (`MANAGE_PLUGINS` for `plugins.setEnabled`,
 `READ_DIAGNOSTICS` for `diagnostics.getReport`); other sessions get the job
 without `result`. `jobs.cancel` needs `MANAGE_JOBS` and that scope, otherwise
 `PERMISSION_DENIED`.
+
+`jobs.cancel` answers the job as it is at that moment, without waiting for it to
+end:
+- `cancelled`: it had not started, or it stopped at once. `job.cancelled` is
+  sent too.
+- `running`: the job was told to stop and has not stopped yet. It then always
+  ends as `cancelled`, with one `job.cancelled`, even if its work finished in the
+  meantime (unless the provider itself ends first). A repeated `jobs.cancel`
+  before that gets the same answer.
+- `CONFLICT`: the job had already ended (`completed`, `failed` or `cancelled`),
+  and stays so.
+
+So an answer `running` is not the end: a client waits for `job.cancelled`, or
+asks `jobs.get` until the state is `cancelled`, and sets its own limit for that
+wait (nova-conformance waits 30 s, `--job-timeout-ms`). What the job did before
+it stopped is not undone.
 
 `result` by kind: `plugins.setEnabled` → `{id, enabled, effective: "next_load"}`;
 `diagnostics.report` → an object whose members are provider-defined in 1.0

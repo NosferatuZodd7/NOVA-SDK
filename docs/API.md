@@ -105,7 +105,7 @@ you display or log them (PROTOCOL.md 4.2).
 | `profiles()` | `list`, `get(id)`, `apply(id)`, `reset()` |
 | `diagnostics()` | `get_health`, `get_logs(PageRequest, level)`, `get_report()` → `Job` |
 | `notifications()` | `list`, `acknowledge(id)` |
-| `jobs()` | `get(id)`, `list`, `cancel(id)` |
+| `jobs()` | `get(id)`, `list`, `cancel(id)`. A job that runs may come back from `cancel` still `Running`: it is over only at `job.cancelled`, or when `get(id)` says `Cancelled` (PROTOCOL.md §7) |
 | `devices()` | `list`, `revoke(id)` (need `ADMIN_OPERATIONS`; revoking the session's own device does not) |
 
 Typed calls fail fast with `CAPABILITY_UNSUPPORTED` when the manifest

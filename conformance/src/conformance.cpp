@@ -1081,10 +1081,14 @@ private:
                     add("jobs.cancel", Status::Skip, "job finished before it could be cancelled");
                 } else {
                     auto cj = r.ok() ? proto::job_from_json(r.resp.result) : std::nullopt;
-                    auto fin = wait_job(s, j->job_id);
-                    expect("jobs.cancel", cj && cj->state == proto::JobState::Cancelled && fin &&
-                                              fin->state == proto::JobState::Cancelled,
-                           "expected state cancelled and a job.cancelled event: " + r.describe());
+                    // PROTOCOL.md 7: a job that runs may be answered as running; it must then end as cancelled.
+                    const bool accepted = cj && (cj->state == proto::JobState::Cancelled || cj->state == proto::JobState::Running);
+                    const std::string answer = cj ? "answered " + std::string(proto::to_string(cj->state)) : r.describe();
+                    auto fin = accepted ? wait_job(s, j->job_id) : std::nullopt;
+                    expect("jobs.cancel", fin && fin->state == proto::JobState::Cancelled,
+                           "expected state cancelled, or running and then a job.cancelled event within the job timeout: " +
+                               answer + (fin ? ", ended as " + std::string(proto::to_string(fin->state)) : std::string(", not ended")),
+                           answer);
                 }
             }
         }

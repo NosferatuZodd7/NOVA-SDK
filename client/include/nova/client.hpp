@@ -158,7 +158,7 @@ public:
     explicit JobsApi(Client& c) : c_(c) {}
     Future<Job> get(const std::string& job_id);
     Future<std::vector<Job>> list();
-    Future<Job> cancel(const std::string& job_id);
+    Future<Job> cancel(const std::string& job_id);  // may answer Running: it ends later, with job.cancelled (PROTOCOL.md 7)
 private:
     Client& c_;
 };
