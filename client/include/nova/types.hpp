@@ -30,8 +30,8 @@ struct PairingTicket {
     std::string pairing_id;
     std::string client_nonce;
     std::uint32_t expires_in_ms = 0;
-    // Draft 1.2 (PROTOCOL.md §10.4): "screen" when the console shows the code on its screen (approval of a
-    // privileged scope), "output" otherwise; a 1.0 server omits it, which means "output".
+    // Draft 1.2: "screen" when the console shows the code on its screen (approval of a privileged scope, PROTOCOL.md
+    // §10.4, or nobody reads its output, §10.7), "output" otherwise; a 1.0 server omits it, which means "output".
     std::string code_shown_on = "output";
 };
 

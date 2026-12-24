@@ -58,7 +58,8 @@ pairing, login and the reduced `system.getInfo` work.
 
 ```cpp
 auto ticket = client.pair_begin("Living room TV", nova::ClientKind::Tv).get();
-// the provider shows a 6-digit code on its local output channel (PROTOCOL.md 4.2)
+// the provider shows a 6-digit code: on its local output channel (PROTOCOL.md 4.2), or on the console's screen
+// when ticket->code_shown_on == "screen" (draft 1.2, 10.4 and 10.7): tell the user to look there
 auto paired = client.pair_complete(*ticket, code_from_user).get();
 // store paired->credentials in secure storage (PROTOCOL.md 4.5)
 auto login = client.login(paired->credentials).get();
@@ -72,15 +73,21 @@ of sending the held calls unsigned; they fail with `TRANSPORT_ERROR`
 
 `pair_begin` requests the kind's default scopes unless a `ScopeSet` is passed.
 `MANAGE_PLUGINS` and `ADMIN_OPERATIONS` (and, draft 1.2, `READ_KERNEL_LOG`) are only granted if approved through
-the provider (some never grant them; draft 1.2: `PairingTicket::code_shown_on == "screen"` means the code, and the
-approval, are on the console's screen, PROTOCOL.md §10.4); draft 1.2 `READ_FILES`, `NOTIFY_CONSOLE` and `READ_DISCOVERY` only if the set names them; check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
+the provider (some never grant them; draft 1.2: a provider may offer the approval by a code on the console's screen,
+PROTOCOL.md §10.4). `PairingTicket::code_shown_on == "screen"` alone is no approval: a provider also shows the code
+there when nobody reads its output any more (§10.7). Draft 1.2 `READ_FILES`, `NOTIFY_CONSOLE` and `READ_DISCOVERY` only if the set names them; check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
 connection that ran `pair_begin`: if the client reconnects in between, the
 pairing answers `NOT_FOUND` and has to be started again (closing that
 connection cancels the pairing). While another pairing is pending,
 `pair_begin` fails with `CONFLICT` (not retryable) and `details.retry_after_ms`;
 the client never retries it on its own, so offer the user a new attempt after
-that time.
-`client_name` (1..64 code points) is shown on the provider's output; names
+that time. Draft 1.2: `pair_begin` also fails with `RATE_LIMITED` and
+`details.retry_after_ms` when too many codes were on the screen in the last minute
+(at most 3 per address and 6 per console), and with `CAPABILITY_UNAVAILABLE` when
+nothing can show a code. Do not repeat either without the user: each attempt puts
+a message on the TV. An anonymous connection is closed after 30 s, so connect
+again for a later attempt.
+`client_name` (1..64 code points) is shown with the code; names
 received from the Bridge (`devices().list()`, `sessions()`, `device.connected`)
 are untrusted text: pass them through `nova::protocol::display_safe` before
 you display or log them (PROTOCOL.md 4.2).

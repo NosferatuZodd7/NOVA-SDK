@@ -382,6 +382,100 @@ TEST_CASE(closing_the_connection_cancels_its_pairing) {
     CHECK(await(b.pair_begin("second", ClientKind::Tv)));
 }
 
+// PROTOCOL.md 10.7: with the output closed, the code is on the screen only and approves nothing that is privileged.
+TEST_CASE(closed_output_shows_the_code_on_the_screen) {
+    std::mutex mu;
+    std::string code, asked = "nothing shown";
+    int printed = 0;
+    auto cfg = Env::config();
+    cfg.pairing_code.reset();
+    cfg.output_closed = true;
+    cfg.on_pairing_code = [&](const std::string&, const std::string&) { ++printed; };
+    cfg.on_screen_code = [&](const std::string& c, const std::string& client, const std::vector<std::string>& scopes) {
+        std::lock_guard<std::mutex> lock(mu);
+        code = c;
+        asked = client + (scopes.empty() ? "" : " approves " + scopes[0]);
+    };
+    Env env(cfg);
+    Client c;
+    REQUIRE(c.connect(env.options()));
+    auto ticket = await(c.pair_begin("OrbisLink TV", ClientKind::Tv,
+                                     ScopeSet{Scope::ReadSystem, Scope::NotifyConsole, Scope::ReadKernelLog}));
+    REQUIRE(ticket);
+    CHECK_EQ(ticket->code_shown_on, "screen");
+    CHECK_EQ(asked, "OrbisLink TV");
+    CHECK_EQ(printed, 0);
+    auto p = await(c.pair_complete(*ticket, code));
+    REQUIRE(p);
+    CHECK(p->granted_scopes == ScopeSet({Scope::ReadSystem, Scope::NotifyConsole}));
+
+    // No screen either: refused, and no pairing is left behind.
+    cfg.on_screen_code = nullptr;
+    Env none(cfg);
+    Client d;
+    REQUIRE(d.connect(none.options()));
+    CHECK(await(d.pair_begin("x", ClientKind::Tv)).code() == ErrorCode::CapabilityUnavailable);
+    CHECK(!none.bridge.pending_pairing_code());
+}
+
+TEST_CASE(codes_on_the_screen_are_limited) {
+    int shown = 0;
+    auto cfg = Env::config();
+    cfg.output_closed = true;
+    cfg.on_screen_code = [&](const std::string&, const std::string&, const std::vector<std::string>&) { ++shown; };
+    Env env(cfg);
+    // Three mistypes, then a new code: never stopped.
+    {
+        Client c;
+        REQUIRE(c.connect(env.options()));
+        auto t = await(c.pair_begin("x", ClientKind::Tv));
+        REQUIRE(t);
+        for (int i = 0; i < 3; ++i) CHECK(await(c.pair_complete(*t, "111111")).code() == ErrorCode::Unauthenticated);
+        t = await(c.pair_begin("x", ClientKind::Tv));
+        REQUIRE(t);
+        CHECK(await(c.pair_complete(*t, "246810")));
+    }
+    Client c;  // a new connection does not reset the count
+    REQUIRE(c.connect(env.options()));
+    auto t = await(c.pair_begin("x", ClientKind::Tv));
+    REQUIRE(t);
+    CHECK(await(c.pair_complete(*t, "246810")));
+    auto over = await(c.pair_begin("x", ClientKind::Tv));
+    CHECK(over.code() == ErrorCode::RateLimited);
+    const auto wait = over.error().details.value("retry_after_ms", 0);
+    CHECK(wait > 50'000 && wait <= 60'000);
+    CHECK_EQ(shown, 3);
+    CHECK(!env.bridge.pending_pairing_code());
+}
+
+// A protocol 1.0 client, written out: it knows nothing of code_shown_on and types the six digits it is given.
+TEST_CASE(old_client_pairs_with_either_output) {
+    for (bool closed : {false, true}) {
+        std::string code;
+        auto cfg = Env::config();
+        cfg.pairing_code.reset();
+        cfg.output_closed = closed;
+        cfg.on_pairing_code = [&](const std::string& c, const std::string&) { if (!closed) code = c; };
+        cfg.on_screen_code = [&](const std::string& c, const std::string&, const std::vector<std::string>&) { if (closed) code = c; };
+        Env env(cfg);
+        auto t = env.raw_transport();
+        REQUIRE(t);
+        CHECK_EQ(json::parse(receive_text(*t)).value("event", ""), "hello");
+        const std::string cn(32, 'a');
+        REQUIRE(t->send(R"({"protocol":"nova.bridge","version":"1.0","id":"1","method":"auth.pair.begin","params":)"
+                        R"({"client_name":"old","client_kind":"tv","requested_scopes":[],"client_nonce":")" + cn + "\"}}"));
+        const auto begin = json::parse(receive_text(*t));
+        REQUIRE(begin.value("status", "") == "success");
+        const auto& r = begin["result"];
+        const std::string pid = r["pairing_id"];
+        REQUIRE(t->send(R"({"protocol":"nova.bridge","version":"1.0","id":"2","method":"auth.pair.complete","params":{"pairing_id":")" +
+                        pid + R"(","proof":")" + proto::pairing_proof(code, pid, cn) + "\"}}"));
+        const auto done = json::parse(receive_text(*t));
+        CHECK_EQ(done.value("status", ""), "success");
+        CHECK(done["result"].contains("device_secret"));
+    }
+}
+
 TEST_CASE(client_name_counts_code_points_and_is_shown_safely) {
     auto cfg = Env::config();
     std::mutex mu;

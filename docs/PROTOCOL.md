@@ -203,7 +203,9 @@ A server checks a request in this order and answers the first failure:
     (`auth.pair.complete`, `auth.login`) the remote address is over the
     failed-authentication limit (§4.3) → `RATE_LIMITED`; then invalid
     `params` → `INVALID_REQUEST`; then `CONFLICT`, `NOT_FOUND`,
-    `UNAUTHENTICATED`.
+    `UNAUTHENTICATED`. Draft 1.2, `auth.pair.begin` only, after `CONFLICT`:
+    over the limit of codes on the screen (§10.7) → `RATE_LIMITED`; then no
+    channel takes the code → `CAPABILITY_UNAVAILABLE`.
 
 Support comes before scope: a client must not ask the user to pair again with
 more scopes for something the provider does not implement.
@@ -246,9 +248,10 @@ Default grant by `client_kind`:
    channel; no other network peer can (never klog, never a network log
    service). For the NOVA Runtime v1 it is the payload's own output (e.g. the
    terminal of the loader on the PC that sent it), not the TV screen; L3 (§4.4)
-   says what that means on a LAN. Clients tell the user where their provider
-   shows the code and never promise an on-screen code. Draft 1.2: the result
-   may say where (`code_shown_on`, §10.4).
+   says what that means on a LAN. Draft 1.2: a provider with a screen may show
+   the code there instead (§10.4, §10.7), and the result says where it is
+   (`code_shown_on`). Clients tell the user to look where the result says and
+   promise neither place before they have it.
    `client_name` is 1..64 code points of untrusted text from a peer that has
    not logged in. The display-safe rule removes control characters
    (U+0000–U+001F, U+007F–U+009F) and bidirectional formatting characters
@@ -393,7 +396,8 @@ Default grant by `client_kind`:
   (the same observer as in L1) can begin a pairing, read the code and complete
   it without the user doing anything. Guidance: enable LAN access only on a
   trusted network, and close the loader connection when you are not pairing
-  (the NOVA Runtime then cannot show a code and refuses to pair).
+  (the NOVA Runtime then refuses to pair or, draft 1.2, shows the code on the
+  TV only, so that it does not cross the LAN: §10.7).
 - **L4: revoking one other device may be impossible.** A provider that cannot
   ask the user never grants `ADMIN_OPERATIONS`, and a local way to revoke is
   optional. On such a provider (the NOVA Runtime v1 on consoles) a lost phone
@@ -408,7 +412,8 @@ Default grant by `client_kind`:
   run an open FTP (or other file) service while LAN access is enabled, and
   reset all pairings after an exposure.
 - **L6: pairing and connection slots can be held by a LAN peer.** There is
-  one pending pairing per server (§4.2) and a fixed connection limit (§1).
+  one pending pairing per server (§4.2) and a fixed connection limit (§1);
+  draft 1.2 adds a limit of codes on the screen for all addresses (§10.7).
   Without logging in, a peer can begin a pairing again each time the previous
   one expires, so nobody else can pair, and 8 peers that reconnect after each
   `idle` close can keep a server with the minimum limit full. Both are known
@@ -421,7 +426,7 @@ Default grant by `client_kind`:
   expires after 120 s; 5 failed authentication attempts per minute per IP
   address or IPv6 /64, §4.3); pairing needs the code from the provider's local
   output channel (§4.2), which protects only as long as that channel stays
-  local (L3); scopes are minimal by default (§4.1); devices can be revoked
+  local (L3), or from its screen (§10.7); scopes are minimal by default (§4.1); devices can be revoked
   (§4.2, L4).
 - TLS (or an authenticated key exchange for pairing) is deferred to a later
   protocol version. It is not part of v1.
@@ -594,13 +599,13 @@ A next major version is drafted, for independent review only and with no
 runtime, in [PROTOCOL_V2_DRAFT.md](PROTOCOL_V2_DRAFT.md); a 1.x receiver never
 sees it unless it asks for it (`protocol_versions`).
 
-## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval, discovery probe, free disk space
+## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval, discovery probe, free disk space, pairing on the screen
 
 **Draft, not released, needs a hardware test.** Additive to 1.0 (§9): a 1.0
 client never sees these names unless it asks for them, and a server without
 them answers `METHOD_NOT_FOUND`. The wire `version` stays `"1.0"` until 1.2 is
 released. Nothing here is frozen. §4.2 is unchanged except for one optional result
-member (§10.4), and the only new privileged scope (`READ_KERNEL_LOG`) follows
+member (§10.4) and for where the code may be shown (§10.7), and the only new privileged scope (`READ_KERNEL_LOG`) follows
 the existing rule that a provider with no way to ask never grants it.
 
 Capabilities (§5): `files.read` (`READ_FILES`) and `klog.read`
@@ -764,6 +769,7 @@ the provider's output channel (§4.2) is not enough.
   Play or a broadcast) can read the code while it is pending; a screen that
   does not show it (notifications off, during a game) makes approval fail
   closed.
+- The limit of codes on the screen (§10.7) covers these codes too.
 
 ### 10.5 Discovery probe (per-firmware evidence)
 
@@ -890,6 +896,59 @@ A client shows the answer only when the manifest has `storage.space`
 supported. A provider from before this method does not list the capability and
 answers `METHOD_NOT_FOUND`: an ordinary answer, not a failure.
 
+### 10.7 Pairing on the screen while the output is closed
+
+A second app can pair with a provider that is already running, whose output
+channel (§4.2) nobody reads any more. For the NOVA Runtime that is the case
+once the payload loader's connection is closed. **Not tried on a console yet.**
+
+- When the output channel cannot take the code and the provider has a screen,
+  it shows the code and the client name **on the screen only** and answers
+  `code_shown_on: "screen"`. While the output takes the code nothing changes.
+  Without a screen the answer is `CAPABILITY_UNAVAILABLE`, as before.
+- This is no approval. The grant is that of §4.1: the kind's defaults and the
+  opt-in scopes asked for. A privileged scope still needs §10.4 (offered by the
+  provider, asked for by the client) and is otherwise left out of
+  `granted_scopes`. The screen names privileged scopes only when entering the
+  code grants them. `code_shown_on: "screen"` therefore does not tell a client
+  that it will get a privileged scope: `granted_scopes` does.
+- Everything else is §4.2: one pending pairing, 3 attempts, 120 s, bound to its
+  connection. The code is in no log, event, error or answer. A code that may
+  have reached the output channel, whole or in part, is not used again: the
+  screen gets a new one.
+- **Limit of codes on the screen**, for every code that goes there (§10.4
+  included): at most **3 per remote address** (§4.3) and **6 for the whole
+  console** in any **60 s**, on a monotonic clock, counted by the provider and
+  not reset by a new connection. Over it `auth.pair.begin` answers
+  `RATE_LIMITED` with `details.retry_after_ms`, and no code is made or shown.
+  Every code let through counts, whatever becomes of its pairing. Someone who
+  mistypes three times and starts again needs two codes. Where a provider also
+  repeats an output code on the screen, that repeat counts, and over the limit
+  the pairing goes on without it. (NOVA-SDK: `kMaxScreenCodesPerAddress`,
+  `kMaxScreenCodesPerConsole`, `kScreenCodeWindowMs`.)
+- If the screen refuses the code, or does not answer within 2 s, the pairing is
+  dropped and the answer is `CAPABILITY_UNAVAILABLE`; the code is never sent
+  another way. The provider goes on serving everything else meanwhile. That a
+  screen accepted the code does not prove that a person can see it
+  (notifications off, during a game).
+- A provider may learn only by writing that nobody reads its output any more.
+  The first code after that can still go to the output and say so; the next
+  pairing goes to the screen.
+- Clients: a 1.0 client works as it is, its user types the six digits that the
+  TV shows. A client never starts a pairing again on its own after
+  `RATE_LIMITED` or `CAPABILITY_UNAVAILABLE`: each attempt puts a message on
+  someone's TV. The wait can be longer than the 30 s of a connection that has
+  not logged in (§1), so a later attempt may need a new connection.
+- Risks: any peer that reaches the port can now put a code and a name of its
+  choice on the TV, within the limit, also after the loader's connection has
+  ended. It must still guess: 3 of 1 000 000 per code, so at most 18 guesses a
+  minute from many addresses, or 5 from one (§4.3). It can use up the limit or
+  hold the pending pairing, so that nobody else pairs (L6). The name can
+  imitate another app or a system message, so a user enters only a code that
+  their own app has just asked for. Whoever sees the screen, Remote Play or a
+  broadcast can read the code while it is pending; using it needs the
+  connection that began the pairing.
+
 ## Appendix A. Test vectors
 
 All values are lowercase hex; strings are UTF-8. This appendix is checked by
@@ -952,7 +1011,7 @@ notifications (it drops the oldest first).
 
 | Method | Result |
 |---|---|
-| `auth.pair.begin` | `{pairing_id, expires_in_ms, code_shown_on?: output\|screen}` (`code_shown_on`: draft 1.2, §10.4) |
+| `auth.pair.begin` | `{pairing_id, expires_in_ms, code_shown_on?: output\|screen}` (`code_shown_on`: draft 1.2, §10.4, §10.7) |
 | `auth.pair.complete` | `{device_id, device_secret, granted_scopes[]}` |
 | `auth.devices.list` | `{devices: [{device_id, client_name, client_kind, granted_scopes[], paired_at}]}`: the paired devices; revoked ones are not listed |
 | `auth.devices.revoke` | `{revoked: device_id}` |

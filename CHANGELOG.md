@@ -49,6 +49,15 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   `cryptography` package when it is installed.
 
 ### Added (draft 1.2, not released, needs hardware test)
+- Pairing with a provider whose output nobody reads any more (PROTOCOL.md §10.7): the code is on the console's screen
+  only, `code_shown_on: "screen"`, so a second app can pair with a NOVA that is already running. It approves nothing:
+  privileged scopes still need §10.4. At most 3 codes on the screen per address and 6 per console in any 60 s
+  (`RATE_LIMITED` with `retry_after_ms`; `nova::protocol::kMaxScreenCodesPerAddress`, `kMaxScreenCodesPerConsole`,
+  `kScreenCodeWindowMs`), approvals by code included. No client change: a 1.0 client pairs with the code read from the
+  screen. Mock Bridge: `--output-closed` (`MockBridgeConfig::output_closed`), the same limit, and
+  `CAPABILITY_UNAVAILABLE` when a code must go to the screen and `on_screen_code` is not set. nova-conformance waits
+  out the limit once per pairing, and `approval.screen_grants` is a Skip, not a failure, when the scope is not granted:
+  the code may be on the screen because the output is closed. New ctest `conformance.mock_output_closed`.
 - `storage.getSpace {disk}` (PROTOCOL.md §10.6): free and total bytes of one disk, by a name from a fixed list
   (`internal`, `external`, `usb0`..`usb7`), never a path. Capability `storage.space`, scope `READ_TELEMETRY` (a
   default, so no new pairing). An absent disk is `available: false` with no number; `internal` is never absent

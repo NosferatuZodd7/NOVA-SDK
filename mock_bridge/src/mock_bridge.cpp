@@ -95,6 +95,29 @@ int level_rank(const std::string& l) {
     return -1;
 }
 
+// What was counted in the last `window`: at most `per_key` of one key and `total` of all.
+struct WindowLimit {
+    std::chrono::milliseconds window;
+    std::size_t per_key, total;
+    std::deque<std::pair<Clock::time_point, std::string>> counted;
+
+    // Counts one more, or throws RATE_LIMITED with details.retry_after_ms.
+    void take(const std::string& key, const char* message) {
+        const auto now = Clock::now();
+        while (!counted.empty() && now - counted.front().first >= window) counted.pop_front();
+        std::size_t own = 0;
+        auto free_at = now;
+        if (counted.size() >= total) free_at = counted.front().first + window;
+        for (auto it = counted.rbegin(); it != counted.rend(); ++it)
+            if (it->second == key && ++own == per_key) free_at = std::max(free_at, it->first + window);
+        if (free_at > now) {
+            auto left = std::chrono::duration_cast<std::chrono::milliseconds>(free_at - now);
+            throw Fail(ErrorCode::RateLimited, message, {{"retry_after_ms", std::max<long long>(1, left.count())}});
+        }
+        counted.emplace_back(now, key);
+    }
+};
+
 }  // namespace
 
 struct MockBridge::Impl {
@@ -143,8 +166,11 @@ struct MockBridge::Impl {
     std::map<std::uint64_t, Conn> conns;
     std::uint64_t next_conn = 1;
     std::map<std::string, Device> devices;
-    // console.notify calls in the last kNoticeWindowMs (draft 1.2): of the whole console, so that a new pairing does not reset them.
-    std::deque<std::pair<Clock::time_point, std::string>> notices;
+    // Draft 1.2, both of the whole console, so that a new pairing or connection does not reset them: console.notify
+    // calls by device, and pairing codes on the screen by address.
+    WindowLimit notices{std::chrono::milliseconds(proto::kNoticeWindowMs), proto::kMaxNoticesPerDevice, proto::kMaxNoticesPerConsole, {}};
+    WindowLimit screen_codes{std::chrono::milliseconds(proto::kScreenCodeWindowMs), proto::kMaxScreenCodesPerAddress,
+                             proto::kMaxScreenCodesPerConsole, {}};
     std::optional<Pairing> pairing;
     std::map<std::string, JobRec> jobs;
     std::deque<std::string> job_order;  // oldest first, for the jobs.list bound (PROTOCOL.md Appendix B)
@@ -284,20 +310,7 @@ struct MockBridge::Impl {
         if (d == devices.end()) throw Fail(ErrorCode::Unauthenticated, "device no longer paired");
         auto shown = proto::notice_text(d->second.name, text);
         if (!shown) throw Fail(ErrorCode::InvalidRequest, "text has nothing displayable or looks private (PROTOCOL.md 10.3)");
-        const auto now = Clock::now();
-        const std::chrono::milliseconds window(proto::kNoticeWindowMs);
-        while (!notices.empty() && now - notices.front().first >= window) notices.pop_front();
-        std::size_t own = 0;
-        auto free_at = now;
-        if (notices.size() >= proto::kMaxNoticesPerConsole) free_at = notices.front().first + window;
-        for (auto it = notices.rbegin(); it != notices.rend(); ++it)
-            if (it->second == c.device_id && ++own == proto::kMaxNoticesPerDevice) free_at = std::max(free_at, it->first + window);
-        if (cfg.rate_limits && free_at > now) {
-            auto left = std::chrono::duration_cast<std::chrono::milliseconds>(free_at - now);
-            throw Fail(ErrorCode::RateLimited, "too many notices from this device or on this console",
-                       {{"retry_after_ms", std::max<long long>(1, left.count())}});
-        }
-        if (cfg.rate_limits) notices.emplace_back(now, c.device_id);
+        if (cfg.rate_limits) notices.take(c.device_id, "too many notices from this device or on this console");
         if (cfg.on_notice) cfg.on_notice(*shown);
         log("notice shown for device " + c.device_id);
         return json::object();
@@ -843,8 +856,12 @@ struct MockBridge::Impl {
         if (cfg.approve_privileged_scopes) approvable = approvable.unite(proto::privileged_scopes());
         // Draft 1.2 (PROTOCOL.md 10.4): a privileged request shows the code on the (simulated) screen only, and
         // entering that code is the approval.
-        const bool on_screen = cfg.screen_approval && !requested.intersect(proto::privileged_scopes()).empty();
-        if (on_screen) approvable = approvable.unite(proto::privileged_scopes());
+        const ScopeSet approves = cfg.screen_approval ? requested.intersect(proto::privileged_scopes()) : ScopeSet{};
+        approvable = approvable.unite(approves);
+        // 10.7: with the output closed too, but a code that is there for that reason approves nothing.
+        const bool on_screen = !approves.empty() || cfg.output_closed;
+        if (on_screen && !cfg.on_screen_code) throw Fail(ErrorCode::CapabilityUnavailable, "no channel can show the pairing code");
+        if (on_screen && cfg.rate_limits) screen_codes.take(conns.at(cid).peer.remote_address, "too many pairing codes on the screen");
         Pairing p;
         p.id = "pair-" + proto::random_hex(8);
         p.conn = cid;
@@ -855,7 +872,7 @@ struct MockBridge::Impl {
         p.scopes = requested.intersect(approvable);
         p.expires = Clock::now() + cfg.pairing_ttl;
         // PROTOCOL.md 4.2: control and bidi characters are removed before display or logging.
-        if (on_screen && cfg.on_screen_code) cfg.on_screen_code(p.code, name, requested.intersect(proto::privileged_scopes()).to_strings());
+        if (on_screen) cfg.on_screen_code(p.code, name, approves.to_strings());
         else if (cfg.on_pairing_code) cfg.on_pairing_code(p.code, name);
         log("pairing started for client '" + name + "' (" + p.kind + ")" + (on_screen ? ", code on the screen" : ""));
         pairing = p;

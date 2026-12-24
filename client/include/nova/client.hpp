@@ -193,7 +193,8 @@ public:
     // ---- pairing and login (§4.2, §4.3) on an anonymous connection
     Future<PairingTicket> pair_begin(const std::string& client_name, ClientKind kind,
                                      ScopeSet requested = ScopeSet());  // empty: kind defaults
-    // `code`: the 6-digit code from the provider's local output channel (PROTOCOL.md 4.2).
+    // `code`: the 6-digit code from the provider's local output channel (PROTOCOL.md 4.2), or from the console's screen
+    // when ticket.code_shown_on is "screen".
     Future<PairingResult> pair_complete(const PairingTicket& ticket, const std::string& code);
     // Logs in on the current connection and keeps the credentials for reconnects.
     Future<LoginInfo> login(const DeviceCredentials& credentials);

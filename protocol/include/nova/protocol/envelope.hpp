@@ -112,6 +112,10 @@ constexpr std::size_t kMaxNoticeLength = 120;
 constexpr std::size_t kMaxNoticesPerDevice = 3;
 constexpr std::size_t kMaxNoticesPerConsole = 6;
 constexpr std::int64_t kNoticeWindowMs = 60'000;
+// The provider's limits on pairing codes shown on its screen (PROTOCOL.md §10.7), over any kScreenCodeWindowMs.
+constexpr std::size_t kMaxScreenCodesPerAddress = 3;
+constexpr std::size_t kMaxScreenCodesPerConsole = 6;
+constexpr std::int64_t kScreenCodeWindowMs = 60'000;
 std::optional<std::string> notice_text(std::string_view client_name, std::string_view text);
 // Draft 1.2 (PROTOCOL.md §10.5): a discovery value made safe to leave the console. display_safe(), then
 // "user@host" (<account>), MAC, IPv4 and IPv6 addresses, absolute paths, hex runs of 16+ and words of 10+

@@ -56,6 +56,7 @@ Run the mock Bridge (prints the pairing code, as a provider does on its local ou
 
 ```sh
 ./build/mock_bridge/nova-mock-bridge --pairing-code 123456
+# --output-closed: as after the payload loader's connection has ended, the code is on the (simulated) screen
 # or skip pairing: --provision-device desktop prints device credentials as JSON
 ```
 
@@ -150,7 +151,8 @@ the capability-rejection checks run instead of being skipped).
   stored credentials because of an error alone (PROTOCOL.md §4.4 L2).
 - On the NOVA Runtime v1 the pairing code is printed on the payload loader's
   connection, which crosses the LAN in cleartext: close it when you are not
-  pairing (PROTOCOL.md §4.4 L3).
+  pairing (PROTOCOL.md §4.4 L3). Draft 1.2: the code is then on the TV only
+  (§10.7; not tried on a console).
 - The device secret is returned by `pair_complete`; store it in the platform's
   secure storage (PROTOCOL.md §4.5). The SDK never logs secrets, proofs or MACs.
 - The TCP transport uses POSIX sockets, or Winsock on Windows. The in-process

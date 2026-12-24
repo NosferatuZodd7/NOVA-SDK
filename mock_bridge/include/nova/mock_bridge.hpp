@@ -35,6 +35,9 @@ struct MockBridgeConfig {
     // its code through on_screen_code (the simulated console screen) instead of on_pairing_code, and the code
     // is the approval. Off by default.
     bool screen_approval = false;
+    // Draft 1.2 (PROTOCOL.md 10.7): the output channel is closed, as when the payload loader's connection has ended.
+    // Every code then goes through on_screen_code; without one, auth.pair.begin answers CAPABILITY_UNAVAILABLE.
+    bool output_closed = false;
     // Testing aid, off by default: report telemetry.metrics as unsupported and games.library as supported but
     // unavailable, so clients and nova-conformance can exercise CAPABILITY_UNSUPPORTED / CAPABILITY_UNAVAILABLE,
     // and add a capability that needs a made-up scope, which they skip (PROTOCOL.md 9).
@@ -43,14 +46,15 @@ struct MockBridgeConfig {
     int job_steps = 4;  // progress events per job
     std::chrono::milliseconds session_ttl = 1h;
     std::chrono::milliseconds pairing_ttl = 120s;
-    bool rate_limits = true;  // 20 req/s (burst 40) per connection, 5 failed auth attempts/min per address
+    bool rate_limits = true;  // 20 req/s (burst 40) per connection, 5 failed auth attempts/min per address, codes on the screen
     std::size_t max_connections = 32;  // PROTOCOL.md 1: 8..64; beyond it HTTP 503 + Retry-After
     std::chrono::milliseconds prelogin_timeout = 30s;  // PROTOCOL.md 1: close if not logged in by then
     // Diagnostic log lines (never contain secrets, proofs or macs).
     std::function<void(const std::string&)> log;
     // The provider's local output channel (PROTOCOL.md 4.2): receives the pairing code and the client name.
     std::function<void(const std::string& code, const std::string& client_name)> on_pairing_code;
-    // Draft 1.2: the simulated console screen for screen_approval (code, client name, privileged scopes asked).
+    // Draft 1.2: the simulated console screen for screen_approval and output_closed: code, client name, and the
+    // privileged scopes that entering the code approves (often none).
     std::function<void(const std::string& code, const std::string& client_name, const std::vector<std::string>& scopes)> on_screen_code;
     // Draft 1.2 (PROTOCOL.md 10.3): the simulated console screen for console.notify (the text as shown).
     std::function<void(const std::string& shown)> on_notice;

@@ -124,6 +124,12 @@ if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_F
                    -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100 --screen-approval)
   set_tests_properties(conformance.mock_screen_approval PROPERTIES TIMEOUT 120
                        FAIL_REGULAR_EXPRESSION "SKIP (approval\\.|klog\\.|notify\\.|discovery\\.)")
+  # Draft 1.2, every code on the screen (PROTOCOL.md 10.7): the tool waits out the limit on them, hence the time.
+  add_test(NAME conformance.mock_output_closed
+           COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --limits --revoke-self
+                   -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100 --output-closed)
+  set_tests_properties(conformance.mock_output_closed PROPERTIES TIMEOUT 300
+                       FAIL_REGULAR_EXPRESSION "SKIP (pairing\\.|auth\\.revoke_self|notify\\.|discovery\\.)")
   set_tests_properties(conformance.detects_failure PROPERTIES TIMEOUT 60
                        PASS_REGULAR_EXPRESSION "FAIL pairing.complete")
 endif()

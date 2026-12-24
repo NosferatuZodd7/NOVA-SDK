@@ -601,6 +601,18 @@ private:
                r.kind == Reply::Closed ? "closed with 1009" : "PAYLOAD_TOO_LARGE");
     }
 
+    // auth.pair.begin. A Bridge that shows its codes on a screen limits them per minute (PROTOCOL.md 10.7): wait that
+    // out once, so that the other checks still run, and go on with a new connection (this one ends as idle after 30 s).
+    Reply pair_begin(std::unique_ptr<Session>& s, const json& params) {
+        auto r = call(*s, "auth.pair.begin", params);
+        if (!r.rate_limited_with_retry_after()) return r;
+        std::this_thread::sleep_for(ms(std::clamp<long long>(r.resp.error.details["retry_after_ms"].get<long long>(), 0, 60'000) + 50));
+        auto fresh = open();
+        if (!fresh) return r;
+        s = std::move(fresh);
+        return call(*s, "auth.pair.begin", params);
+    }
+
     std::optional<Credentials> pairing() {
         if (fatal_) return std::nullopt;
         auto s = open();
@@ -609,8 +621,8 @@ private:
         auto requested = proto::default_scopes(proto::ClientKind::Desktop);
         std::string cn = proto::generate_nonce();
         auto begin = [&](json scopes) {
-            return call(*s, "auth.pair.begin", {{"client_name", "nova-conformance"}, {"client_kind", "desktop"},
-                                                {"requested_scopes", std::move(scopes)}, {"client_nonce", cn}});
+            return pair_begin(s, {{"client_name", "nova-conformance"}, {"client_kind", "desktop"},
+                                  {"requested_scopes", std::move(scopes)}, {"client_nonce", cn}});
         };
         // A scope name from a newer minor is ignored, not an error (PROTOCOL.md 4.1).
         json with_unknown = requested.to_strings();
@@ -750,12 +762,12 @@ private:
     // Unicode code points. Runs after the main pairing, so the codes it causes are never needed.
     void pairing_slot() {
         if (fatal_) return;
-        auto begin_on = [&](Session& s, const std::string& name) {
+        auto begin_on = [&](std::unique_ptr<Session>& s, const std::string& name) {
             // Right after a close the Bridge may not have noticed it yet: retry a CONFLICT for a moment.
             auto deadline = Clock::now() + ms(3000);
             for (;;) {
-                auto r = call(s, "auth.pair.begin", {{"client_name", name}, {"client_kind", "tv"},
-                                                     {"requested_scopes", json::array()}, {"client_nonce", proto::generate_nonce()}});
+                auto r = pair_begin(s, {{"client_name", name}, {"client_kind", "tv"},
+                                        {"requested_scopes", json::array()}, {"client_nonce", proto::generate_nonce()}});
                 if (!r.is_error(proto::ErrorCode::Conflict) || Clock::now() >= deadline) return r;
                 std::this_thread::sleep_for(ms(100));
             }
@@ -764,16 +776,16 @@ private:
         for (int i = 0; i < 64; ++i) a64 += "\xc3\xa3";  // U+00E3: 64 code points, 128 UTF-8 bytes
         auto a = open();
         if (!a) return;
-        auto over = begin_on(*a, a64 + "\xc3\xa3");
-        auto at = begin_on(*a, a64);
+        auto over = begin_on(a, a64 + "\xc3\xa3");
+        auto at = begin_on(a, a64);
         expect("pairing.client_name_code_points", over.is_error(proto::ErrorCode::InvalidRequest) && at.ok(),
                "client_name of 65 code points -> " + over.describe() + "; of 64 code points (128 bytes) -> " + at.describe());
-        if (!at.ok() && !begin_on(*a, "nova-conformance").ok())
+        if (!at.ok() && !begin_on(a, "nova-conformance").ok())
             return add("pairing.close_cancels", Status::Skip, "could not start a pairing to cancel");
         a.reset();
         auto b = open();
         if (!b) return;
-        auto r = begin_on(*b, "nova-conformance");
+        auto r = begin_on(b, "nova-conformance");
         expect("pairing.close_cancels", r.ok(), "the closed connection's pairing still blocks auth.pair.begin: " + r.describe());
     }
 
@@ -1253,9 +1265,8 @@ private:
             Reply r;
             for (int on_pairing = 0; attempt < 6 && !r.is_error(proto::ErrorCode::RateLimited); ++attempt, ++on_pairing) {
                 if (pairing_id.empty() || on_pairing == 3) {  // 3 failed completions cancel a pairing
-                    r = call(*s, "auth.pair.begin",
-                             {{"client_name", "nova-conformance"}, {"client_kind", "desktop"},
-                              {"requested_scopes", json::array()}, {"client_nonce", proto::generate_nonce()}});
+                    r = pair_begin(s, {{"client_name", "nova-conformance"}, {"client_kind", "desktop"},
+                                       {"requested_scopes", json::array()}, {"client_nonce", proto::generate_nonce()}});
                     pairing_id = r.ok() && r.resp.result.is_object() ? r.resp.result.value("pairing_id", "") : "";
                     if (pairing_id.empty()) break;
                     on_pairing = 0;
@@ -1356,8 +1367,8 @@ private:
         requested.add(proto::Scope::NotifyConsole);
         requested.add(proto::Scope::ReadDiscovery);
         const std::string cn = proto::generate_nonce();
-        auto r = call(*s, "auth.pair.begin", {{"client_name", "nova-conformance-draft"}, {"client_kind", "desktop"},
-                                              {"requested_scopes", requested.to_strings()}, {"client_nonce", cn}});
+        auto r = pair_begin(s, {{"client_name", "nova-conformance-draft"}, {"client_kind", "desktop"},
+                                {"requested_scopes", requested.to_strings()}, {"client_nonce", cn}});
         const std::string pid = r.ok() && r.resp.result.is_object() ? r.resp.result.value("pairing_id", "") : "";
         approval_checks(r);
         auto code = pid.empty() || !o_.get_pairing_code ? std::nullopt : o_.get_pairing_code();
@@ -1724,8 +1735,8 @@ private:
                    std::to_string(failed) + " failed to read");
     }
 
-    // PROTOCOL.md 10.4: auth.pair.begin may say where the code is; "screen" means entering it approves the
-    // privileged scopes requested (the draft device asks for READ_KERNEL_LOG).
+    // PROTOCOL.md 10.4: auth.pair.begin may say where the code is. With approval by code, entering one from the
+    // screen approves the privileged scopes requested (the draft device asks for READ_KERNEL_LOG).
     void approval_checks(const Reply& begin) {
         const json shown = begin.ok() && begin.resp.result.is_object() ? begin.resp.result.value("code_shown_on", json()) : json();
         draft_code_shown_on_ = shown.is_string() ? shown.get<std::string>() : "output";
@@ -1737,8 +1748,10 @@ private:
     void approval_grant_check(const std::optional<Credentials>& d) {
         if (draft_code_shown_on_ != "screen" || !d)
             return add("approval.screen_grants", Status::Skip, "no pairing with the code on the screen");
-        expect("approval.screen_grants", d->granted.has(proto::Scope::ReadKernelLog),
-               "the code was entered from the screen but READ_KERNEL_LOG was not granted", "READ_KERNEL_LOG granted by the on-screen code");
+        if (!d->granted.has(proto::Scope::ReadKernelLog))  // the answer does not tell this from a missing approval
+            return add("approval.screen_grants", Status::Skip,
+                       "READ_KERNEL_LOG not granted: right if the code was on the screen only because the output is closed (PROTOCOL.md 10.7)");
+        add("approval.screen_grants", Status::Pass, "READ_KERNEL_LOG granted by the on-screen code");
     }
 
     // --revoke-self also removes the draft device (its own session may revoke it, PROTOCOL.md 4.2).

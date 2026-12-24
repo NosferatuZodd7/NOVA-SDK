@@ -30,6 +30,8 @@ void usage() {
         "  --approve-privileged   grant MANAGE_PLUGINS/ADMIN_OPERATIONS/READ_KERNEL_LOG when requested at pairing\n"
         "  --screen-approval      draft 1.2: privileged scopes approved by entering a code shown on the\n"
         "                         simulated screen (printed as SIMULATED SCREEN), never on the output\n"
+        "  --output-closed        draft 1.2: the output takes no code (as when the payload loader's connection\n"
+        "                         is closed): every code is on the simulated screen\n"
         "  --provision-device KIND  pre-create a tv|desktop device and print its credentials as JSON\n"
         "  --job-step-ms N        job progress interval (default 500)\n"
         "  --no-rate-limits       disable request/login rate limits\n"
@@ -67,6 +69,7 @@ int main(int argc, char** argv) {
             else if (a == "--pairing-code") cfg.pairing_code = next();
             else if (a == "--approve-privileged") cfg.approve_privileged_scopes = true;
             else if (a == "--screen-approval") cfg.screen_approval = true;
+            else if (a == "--output-closed") cfg.output_closed = true;
             else if (a == "--provision-device") provision = next();
             else if (a == "--job-step-ms") cfg.job_step_interval = std::chrono::milliseconds(std::stol(next()));
             else if (a == "--no-rate-limits") cfg.rate_limits = false;
@@ -93,7 +96,8 @@ int main(int argc, char** argv) {
     cfg.on_screen_code = [](const std::string& code, const std::string& client, const std::vector<std::string>& scopes) {
         std::string s;
         for (const auto& n : scopes) s += (s.empty() ? "" : ", ") + n;
-        std::printf("SIMULATED SCREEN: approve %s for \"%s\": PAIRING CODE %s\n", s.c_str(), client.c_str(), code.c_str());
+        if (!s.empty()) s = "approve " + s + " ";
+        std::printf("SIMULATED SCREEN: %sfor \"%s\": PAIRING CODE %s\n", s.c_str(), client.c_str(), code.c_str());
         std::fflush(stdout);
     };
     cfg.on_notice = [](const std::string& shown) {
