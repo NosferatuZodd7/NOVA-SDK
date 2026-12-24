@@ -663,9 +663,14 @@ data, 256 KiB per message).
 - Root errors, after the params check: unknown `root` → `NOT_FOUND`; a root
   that is not available now → `CAPABILITY_UNAVAILABLE` (retryable).
 - A drive may never answer (as in §10.6). Each `files.list` and `files.stat`
-  gets its answer or `CAPABILITY_UNAVAILABLE` about 2 s after it arrived; the
-  root is then `available: false` until its drive answers a later check. The
-  wait is per root: it delays no other root and no other method, on the same
+  gets its answer or `CAPABILITY_UNAVAILABLE` about 2 s after it arrived. That
+  answer is about the request only and does not change the root: the root
+  becomes `available: false` when the provider's own check of it gets no answer
+  either (NOVA checks every 5 s and waits 2 s, so up to about 7 s later), and
+  stays so until a later check is answered. Until then the root is still
+  `available: true` and each further request waits its own 2 s. A drive that is
+  slow in one folder only may answer every check, so its root stays available.
+  The wait is per root: it delays no other root and no other method, on the same
   connection either, so the answers may come out of order (§4.3). `files.roots`
   never waits: it answers what the last check saw.
 - Entry = `{name, type: dir|file|symlink|other, size?, mtime?}`. `size` (bytes)
