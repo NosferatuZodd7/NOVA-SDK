@@ -6,9 +6,12 @@ Client SDK for the **NOVA Bridge protocol** ([docs/PROTOCOL.md](docs/PROTOCOL.md
 NOVA Runtime (repository NOVA-HEN, the Bridge server) exposes on a console, and that apps such as OrbisLink and
 OrbisLink TV use.
 
-> **Status:** **0.1.1**, unreleased. Protocol v1 is a freeze candidate, not yet declared frozen
-> ([CHANGELOG.md](CHANGELOG.md)). Tested against its mock Bridge, and the conformance tool also against the NOVA
-> Runtime's host build; nothing has been validated on console hardware.
+> **Status:** **0.1.1**. The SDK has no release of its own: the apps and the NOVA Runtime take it at a commit, and it is
+> in the Runtime's published [test versions](https://github.com/NosferatuZodd7/NOVA-HEN/releases) (`v0.1.0-dev.1`,
+> `v0.1.0-dev.2` and later). Protocol v1 is a freeze candidate, not yet declared frozen ([CHANGELOG.md](CHANGELOG.md)).
+> Tested against its mock Bridge, and the conformance tool also against the NOVA Runtime's host build. On one PS4, with
+> the Runtime's `v0.1.0-dev.2`, an app was seen to pair, show the status and the free space of the internal disk, and
+> put a notice on the screen; the conformance tool has not run against a console, and nothing has run on a PS5.
 
 **NOVA ecosystem:** [OrbisLink](https://github.com/NosferatuZodd7/OrbisLink) (desktop app),
 [OrbisLink TV](https://github.com/NosferatuZodd7/OrbisLinkTV) (Android TV app),
@@ -29,7 +32,7 @@ How they fit together: [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md).
 |---|---|
 | Protocol library, C++ client, C ABI, against the mock Bridge | 🧪 |
 | Conformance tool, against the mock Bridge and the NOVA Runtime's host build | 🧪 |
-| Against a NOVA Runtime on a real console | 🚧 |
+| Against a NOVA Runtime on a real console (seen in part on one PS4, above) | 🚧 |
 
 ## Features
 

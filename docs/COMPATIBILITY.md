@@ -33,7 +33,7 @@ releases may break the C++ API; this is called out in the changelog.
 | Linux (GCC 13, Clang 18) | Built and tested in CI |
 | macOS | Expected to work (POSIX sockets); not tested in CI |
 | Windows (MSVC, MinGW-w64) | Built and tested in CI (TCP transport over Winsock, random source `BCryptGenRandom`) |
-| Console targets | `nova::protocol` is plain C++17 with no OS calls except the replaceable random source; not built or validated on hardware |
+| Console targets | `nova::protocol` is plain C++17 with no OS calls except the replaceable random source. Built for PS4 and PS5 in the NOVA Runtime's CI; seen to work in part on one PS4 (the Runtime's `v0.1.0-dev.2`), never run on a PS5 |
 
 Windows notes for hosts:
 - Windows retries a refused TCP connection for about two seconds, so a closed
