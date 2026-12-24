@@ -535,7 +535,9 @@ end:
 So an answer `running` is not the end: a client waits for `job.cancelled`, or
 asks `jobs.get` until the state is `cancelled`, and sets its own limit for that
 wait (nova-conformance waits 30 s, `--job-timeout-ms`). What the job did before
-it stopped is not undone.
+it stopped is not undone. If the provider crashes before the job has stopped, the
+cancellation is lost with it: after a restart, a job of a kind that the provider
+resumes (NOVA: `plugins.setEnabled`) runs again, and any other is `failed`.
 
 `result` by kind: `plugins.setEnabled` → `{id, enabled, effective: "next_load"}`;
 `diagnostics.report` → an object whose members are provider-defined in 1.0
@@ -668,8 +670,10 @@ data, 256 KiB per message).
   becomes `available: false` when the provider's own check of it gets no answer
   either (NOVA checks every 5 s and waits 2 s, so up to about 7 s later), and
   stays so until a later check is answered. Until then the root is still
-  `available: true` and each further request waits its own 2 s. A drive that is
-  slow in one folder only may answer every check, so its root stays available.
+  `available: true` and each further request waits its own 2 s. The check goes
+  ahead of the requests that wait for the drive, so many requests do not make a
+  drive that answers unavailable; it waits only for the one read in progress, so
+  a single read of over 2 s may.
   The wait is per root: it delays no other root and no other method, on the same
   connection either, so the answers may come out of order (§4.3). `files.roots`
   never waits: it answers what the last check saw.

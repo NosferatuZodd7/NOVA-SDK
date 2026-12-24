@@ -18,7 +18,10 @@ The contract text changed (PROTOCOL.md), hence the version bump.
 ### Changed
 - Draft 1.2 files (PROTOCOL.md §10.1): what a client sees when a drive stops answering: `CAPABILITY_UNAVAILABLE` in
   about 2 s, only for that root; `available: false` only once the provider's own check gets no answer either; and
-  `files.roots_changed` at most once per root and check. No code changed.
+  `files.roots_changed` at most once per root and check. The check goes ahead of the requests that wait, so a drive that
+  is only busy stays available. No code changed.
+- PROTOCOL.md §7: a cancelled job that has not stopped yet when the provider crashes runs again after a restart, or is
+  `failed`.
 
 ### Fixed
 - nova-conformance: `jobs.cancel` failed now and then on a busy machine, when the Bridge answered `running` because the
