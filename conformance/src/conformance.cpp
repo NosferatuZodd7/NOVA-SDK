@@ -1193,7 +1193,7 @@ private:
 
     // PROTOCOL.md 1: at least 8 connections; beyond its limit a Bridge answers HTTP 503 with Retry-After.
     // A busy Bridge may still count connections that have just closed: with fewer than 8, it is asked twice more.
-    void limits_connections(int session_open, int tries = 3) {
+    void limits_connections(int session_open, int attempt = 1) {
         if (fatal_) return;
         std::vector<std::unique_ptr<Conn>> held;
         int status = 0;
@@ -1214,17 +1214,18 @@ private:
         held.clear();
         // Let the Bridge notice the closes before the next checks connect.
         for (auto deadline = Clock::now() + ms(3000); Clock::now() < deadline && !open();) std::this_thread::sleep_for(ms(100));
-        if (accepted < 8 && tries > 1) {
+        if (accepted < 8 && attempt < 3) {
             std::this_thread::sleep_for(ms(1000));
-            return limits_connections(session_open, tries - 1);
+            return limits_connections(session_open, attempt + 1);
         }
+        const std::string at_try = attempt > 1 ? " (at try " + std::to_string(attempt) + ")" : "";
         if (!refused)
-            return add("limits.connections", Status::Skip, "64 connections accepted; the limit was not reached");
+            return add("limits.connections", Status::Skip, "64 connections accepted; the limit was not reached" + at_try);
         expect("limits.connections", accepted >= 8 && status == 503 && retry_after,
                std::to_string(accepted) + " connections accepted, then " +
                    (status ? "HTTP " + std::to_string(status) + (retry_after ? "" : " without Retry-After") : err) +
-                   " (expected at least 8, then HTTP 503 with Retry-After)",
-               std::to_string(accepted) + " connections, then HTTP 503 with Retry-After");
+                   " (expected at least 8, then HTTP 503 with Retry-After)" + at_try,
+               std::to_string(accepted) + " connections, then HTTP 503 with Retry-After" + at_try);
     }
 
     // PROTOCOL.md 4.3: at expiry the server sends an id-null SESSION_EXPIRED, publishes session.ended and closes

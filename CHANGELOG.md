@@ -28,7 +28,7 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   job starts at once, and cancelling one that runs answers `running`, with `job.cancelled` at its next step.
 - nova-conformance: `limits.connections` (`--limits`) failed now and then on a busy machine that still counted a
   connection the tool had just closed. With fewer than 8 accepted it now asks twice more, a second apart; a Bridge
-  whose limit is below 8 still fails.
+  whose limit is below 8 still fails. The result says which try it was (`(at try 2)`) when it was not the first.
 - Client: the limit of a request is a total, from the call to its answer. Over TCP a server could stretch it for ever
   with pings, fragments of a message that never ends, or by not reading (a send, a pong or the close frame then
   blocked, and `disconnect()` with it). Now nothing received prolongs it and no send waits for the peer: what the
