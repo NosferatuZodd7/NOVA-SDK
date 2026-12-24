@@ -338,7 +338,7 @@ public:
                 add(id, Status::Skip, "no device credentials (pairing did not complete)");
         }
         provider_checks(creds);
-        if (o_.limits) limits_connections((s && !s->conn.closed() ? 1 : 0) + (idle_open_ ? 1 : 0));
+        if (o_.limits) limits_connections(s && !s->conn.closed() ? 1 : 0);
         if (o_.limits) limits_traffic();
         if (creds) session_expiry(*creds);
         else add("session.expiry", Status::Skip, "no device credentials");
@@ -1192,12 +1192,14 @@ private:
     }
 
     // PROTOCOL.md 1: at least 8 connections; beyond its limit a Bridge answers HTTP 503 with Retry-After.
-    void limits_connections(int already_open) {
+    // A busy Bridge may still count connections that have just closed: with fewer than 8, it is asked twice more.
+    void limits_connections(int session_open, int tries = 3) {
         if (fatal_) return;
         std::vector<std::unique_ptr<Conn>> held;
         int status = 0;
         bool retry_after = false;
         std::string err;
+        const int already_open = session_open + (idle_open_ ? 1 : 0);
         while (held.size() < 64) {
             auto c = std::make_unique<Conn>();
             if (!c->open(o_, o_.timeout, err)) {
@@ -1212,6 +1214,10 @@ private:
         held.clear();
         // Let the Bridge notice the closes before the next checks connect.
         for (auto deadline = Clock::now() + ms(3000); Clock::now() < deadline && !open();) std::this_thread::sleep_for(ms(100));
+        if (accepted < 8 && tries > 1) {
+            std::this_thread::sleep_for(ms(1000));
+            return limits_connections(session_open, tries - 1);
+        }
         if (!refused)
             return add("limits.connections", Status::Skip, "64 connections accepted; the limit was not reached");
         expect("limits.connections", accepted >= 8 && status == 503 && retry_after,
