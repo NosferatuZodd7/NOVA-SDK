@@ -85,6 +85,7 @@ int main(int argc, char** argv) {
     cfg.job_step_interval = 10ms;
     cfg.job_steps = 2;
     cfg.approve_privileged_scopes = true;  // console user approves MANAGE_PLUGINS
+    cfg.rate_limits = false;               // every method once is past the burst of 40 on a fast machine
     mock::MockBridge bridge(cfg);
     ConnectionOptions opts;
     opts.transport_factory = [&] { return std::make_unique<Recording>(bridge.make_transport()); };
