@@ -72,7 +72,7 @@ of sending the held calls unsigned; they fail with `TRANSPORT_ERROR`
 (retryable; `unreachable` in ConsoleProvider terms).
 
 `pair_begin` requests the kind's default scopes unless a `ScopeSet` is passed.
-`MANAGE_PLUGINS` and `ADMIN_OPERATIONS` (and, draft 1.2, `READ_KERNEL_LOG`) are only granted if approved through
+`MANAGE_PLUGINS` and `ADMIN_OPERATIONS` (and, draft 1.2, `READ_KERNEL_LOG` and `PAIR_REMOTE_PLAY`) are only granted if approved through
 the provider (some never grant them; draft 1.2: a provider may offer the approval by a code on the console's screen,
 PROTOCOL.md §10.4). `PairingTicket::code_shown_on == "screen"` alone is no approval: a provider also shows the code
 there when nobody reads its output any more (§10.7). Draft 1.2 `READ_FILES`, `NOTIFY_CONSOLE` and `READ_DISCOVERY` only if the set names them; check `paired->granted_scopes`. The Bridge only accepts `pair_complete` on the
@@ -102,11 +102,29 @@ you display or log them (PROTOCOL.md 4.2).
 | `plugins()` | `list`, `get_info(id)`, `get_health(id)`, `set_enabled(id, bool)` → `Job` |
 | `telemetry()` | `get_metrics` (each `Metric` has `quality` measured/estimated/unavailable) |
 | `storage()` | `get_space(disk)` → `DiskSpace` (draft 1.2, PROTOCOL.md §10.6). `disk` is one of `nova::protocol::kDiskNames`; another name fails with `INVALID_REQUEST` and is not sent. `free_bytes` and `total_bytes` are set only when `available`: show "not available" otherwise, never 0 |
+| `remoteplay()` | `users()` → `RemotePlayUser` list, `register_begin()` → `RemotePlayPin`, `register_end()` → `optional<bool>` (draft 1.2, PROTOCOL.md §10.8; scope `PAIR_REMOTE_PLAY`). See below |
 | `profiles()` | `list`, `get(id)`, `apply(id)`, `reset()` |
 | `diagnostics()` | `get_health`, `get_logs(PageRequest, level)`, `get_report()` → `Job` |
 | `notifications()` | `list`, `acknowledge(id)` |
 | `jobs()` | `get(id)`, `list`, `cancel(id)`. A job that runs may come back from `cancel` still `Running`: it is over only at `job.cancelled`, or when `get(id)` says `Cancelled` (PROTOCOL.md §7) |
 | `devices()` | `list`, `revoke(id)` (need `ADMIN_OPERATIONS`; revoking the session's own device does not) |
+
+Remote Play registration (draft 1.2, needs hardware test): the console's PIN and
+account id for the app's own Remote Play client, so that the user types neither.
+
+```cpp
+auto users = client.remoteplay().users().get();        // one with an account_id, the foreground one first; no_account: it cannot register
+auto pin = client.remoteplay().register_begin().get(); // shows a notice on the TV; do not log pin->pin
+// ... run your Remote Play client's registration handshake with both, on this open connection ...
+auto done = client.remoteplay().register_end().get();  // only now, or to give up: earlier the console refuses the handshake
+```
+
+PIN and account id cross the network unencrypted (§10.8): tell the user before
+the first `register_begin`. The PIN ends with the connection, also when the
+client reconnects by itself: then begin again, on a user action. `CONFLICT` means
+that another device is registering, `RATE_LIMITED` too many starts (both with
+`details.retry_after_ms`), and `BACKEND_ERROR` has the console's own code in
+`details.console_code`.
 
 Typed calls fail fast with `CAPABILITY_UNSUPPORTED` when the manifest
 negotiated at login says the method's capability is not supported. The

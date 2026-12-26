@@ -123,6 +123,20 @@ private:
     Client& c_;
 };
 
+// Draft 1.2 (PROTOCOL.md §10.8), scope PAIR_REMOTE_PLAY.
+class RemotePlayApi {
+public:
+    explicit RemotePlayApi(Client& c) : c_(c) {}
+    Future<std::vector<RemotePlayUser>> users();
+    // Keep the connection open until register_end(): the PIN ends with it.
+    Future<RemotePlayPin> register_begin();
+    // Only after the registration handshake has ended, or to give up: before that it makes the console refuse the
+    // handshake. nullopt: the console did not say whether a device was registered.
+    Future<std::optional<bool>> register_end();
+private:
+    Client& c_;
+};
+
 class ProfilesApi {
 public:
     explicit ProfilesApi(Client& c) : c_(c) {}
@@ -221,6 +235,7 @@ public:
     PluginsApi plugins() { return PluginsApi(*this); }
     TelemetryApi telemetry() { return TelemetryApi(*this); }
     StorageApi storage() { return StorageApi(*this); }
+    RemotePlayApi remoteplay() { return RemotePlayApi(*this); }
     ProfilesApi profiles() { return ProfilesApi(*this); }
     DiagnosticsApi diagnostics() { return DiagnosticsApi(*this); }
     NotificationsApi notifications() { return NotificationsApi(*this); }

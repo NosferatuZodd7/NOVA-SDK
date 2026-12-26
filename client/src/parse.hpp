@@ -24,6 +24,8 @@ Profile parse_profile(const nlohmann::json& j);
 LogEntry parse_log_entry(const nlohmann::json& j);
 Notification parse_notification(const nlohmann::json& j);
 DiskSpace parse_disk_space(const nlohmann::json& j);
+RemotePlayUser parse_remoteplay_user(const nlohmann::json& j);
+RemotePlayPin parse_remoteplay_pin(const nlohmann::json& j);
 DeviceInfo parse_device(const nlohmann::json& j);
 Job parse_job(const nlohmann::json& j);
 

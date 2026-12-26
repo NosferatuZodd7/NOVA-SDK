@@ -153,6 +153,11 @@ struct MockBridge::Impl {
         int failures = 0;
         std::uint64_t conn = 0;  // only this connection may complete it
     };
+    struct RegisterPin {  // of remoteplay.register.begin (draft 1.2, PROTOCOL.md 10.8)
+        std::string device_id;
+        std::uint64_t conn = 0;  // it ends with the session that began it
+        Clock::time_point expires;
+    };
     struct JobRec {
         proto::Job job;
         std::string method, idem_key, target;  // target: plugin id for setEnabled
@@ -167,11 +172,14 @@ struct MockBridge::Impl {
     std::map<std::uint64_t, Conn> conns;
     std::uint64_t next_conn = 1;
     std::map<std::string, Device> devices;
-    // Draft 1.2, both of the whole console, so that a new pairing or connection does not reset them: console.notify
-    // calls by device, and pairing codes on the screen by address.
+    // Draft 1.2, all of the whole console, so that a new pairing or connection does not reset them: console.notify
+    // and remoteplay.register.begin calls by device, and pairing codes on the screen by address.
     WindowLimit notices{std::chrono::milliseconds(proto::kNoticeWindowMs), proto::kMaxNoticesPerDevice, proto::kMaxNoticesPerConsole, {}};
     WindowLimit screen_codes{std::chrono::milliseconds(proto::kScreenCodeWindowMs), proto::kMaxScreenCodesPerAddress,
                              proto::kMaxScreenCodesPerConsole, {}};
+    WindowLimit registers{std::chrono::milliseconds(proto::kRegisterWindowMs), proto::kMaxRegistersPerDevice,
+                          proto::kMaxRegistersPerConsole, {}};
+    std::optional<RegisterPin> register_pin;
     std::optional<Pairing> pairing;
     std::map<std::string, JobRec> jobs;
     std::deque<std::string> job_order;  // oldest first, for the jobs.list bound (PROTOCOL.md Appendix B)
@@ -183,7 +191,7 @@ struct MockBridge::Impl {
     std::map<std::string, std::deque<Clock::time_point>> failed_logins;  // by address
 
     // fixtures
-    json system, caps_fixture, library, plugins, profiles, telemetry, diagnostics, notifications, files, klog, discovery, disks;
+    json system, caps_fixture, library, plugins, profiles, telemetry, diagnostics, notifications, files, klog, discovery, disks, remoteplay;
     std::string provider_id = "mock";
     std::optional<std::string> active_profile;
 
@@ -213,6 +221,7 @@ struct MockBridge::Impl {
         discovery = load_fixture(dir, "discovery.json", false);
         disks = load_fixture(dir, "disks.json", false);
         disks = disks.is_object() ? disks.value("disks", json::object()) : json::object();
+        remoteplay = load_fixture(dir, "remoteplay.json", false);
         if (!caps_fixture.is_object() || !caps_fixture.contains("capabilities") ||
             !caps_fixture["capabilities"].is_array())
             throw std::runtime_error("mock bridge: capabilities.json must be {\"capabilities\": [...]}");
@@ -246,6 +255,7 @@ struct MockBridge::Impl {
         ensure(notifications, "notifications");
         ensure(files, "roots");
         ensure(klog, "lines");
+        ensure(remoteplay, "users");
         for (auto& l : klog["lines"])  // redaction v1 before a line is kept (PROTOCOL.md 10.2)
             if (l.is_object() && l.contains("text") && l["text"].is_string()) l["text"] = proto::redact_log_line(l["text"].get<std::string>());
         if (!discovery.is_object()) discovery = json::object();
@@ -372,6 +382,36 @@ struct MockBridge::Impl {
         return {{"disk", *it}, {"available", true}, {"free_bytes", d->at("free_bytes")}, {"total_bytes", d->at("total_bytes")}};
     }
 
+    // remoteplay.register.* (draft 1.2, PROTOCOL.md 10.8). The PIN is in the answer only: never in a log or a notice.
+    void expire_register_pin() {
+        if (register_pin && Clock::now() >= register_pin->expires) register_pin.reset();
+    }
+    json register_begin(std::uint64_t cid, const Conn& c) {
+        auto d = devices.find(c.device_id);
+        if (d == devices.end()) throw Fail(ErrorCode::Unauthenticated, "device no longer paired");
+        expire_register_pin();
+        if (register_pin && register_pin->device_id != c.device_id) {
+            auto left = std::chrono::duration_cast<std::chrono::milliseconds>(register_pin->expires - Clock::now()).count();
+            throw Fail(ErrorCode::Conflict, "another device is registering for Remote Play", {{"retry_after_ms", std::max<long long>(1, left)}});
+        }
+        if (cfg.rate_limits) registers.take(c.device_id, "too many Remote Play registrations from this device or on this console");
+        if (cfg.on_notice) cfg.on_notice(proto::notice_text(d->second.name, "Remote Play registration started").value());
+        register_pin.reset();
+        if (auto it = remoteplay.find("refuses"); it != remoteplay.end())
+            throw Fail(ErrorCode::BackendError, "the console gave no registration PIN", {{"console_code", *it}});
+        register_pin = RegisterPin{c.device_id, cid, Clock::now() + cfg.register_ttl};
+        log("Remote Play registration started by device " + c.device_id);
+        const auto ttl = std::chrono::duration_cast<std::chrono::seconds>(cfg.register_ttl).count();
+        return {{"pin", (proto::generate_pairing_code() + proto::generate_pairing_code()).substr(0, 8)},
+                {"expires_in_s", std::max<long long>(1, ttl)}};
+    }
+    json register_end(const Conn& c) {
+        expire_register_pin();
+        if (!register_pin || register_pin->device_id != c.device_id) throw Fail(ErrorCode::NotFound, "this device has no registration PIN");
+        register_pin.reset();
+        return {{"registered", remoteplay.value("registered", json(nullptr))}};
+    }
+
     // klog.read: cursor "<instance>.<seq>"; next_cursor is always present (a tail, not a page).
     json klog_read(const proto::Request& req) const {
         std::size_t limit = 50, from = 0;
@@ -462,6 +502,7 @@ struct MockBridge::Impl {
         std::string dev = it->second.device_id, sid = it->second.session_id;
         conns.erase(it);
         if (pairing && pairing->conn == id) pairing.reset();  // PROTOCOL.md 4.2: the close cancels its pairing
+        if (register_pin && register_pin->conn == id) register_pin.reset();  // 10.8: and its registration PIN
         if (peer.close_with) peer.close_with(code, reason);
         else peer.close();
         if (authed) {
@@ -812,12 +853,14 @@ struct MockBridge::Impl {
         if (m == "console.notify") return console_notify(c, req);
         if (m == "discovery.probe") return discovery_probe(c);
         if (m == "storage.getSpace") return storage_space(req);
+        if (m == "remoteplay.users") return {{"users", remoteplay["users"]}};
+        if (m == "remoteplay.register.begin") return register_begin(cid, c);
+        if (m == "remoteplay.register.end") return register_end(c);
         if (m == "jobs.list") {
             json out = json::array();
             for (const auto& [id, r] : jobs) out.push_back(job_view(r, c));
             return {{"jobs", out}};
         }
-        (void)cid;
         throw Fail(ErrorCode::MethodNotFound, "method not implemented by the mock");
     }
 
@@ -1190,6 +1233,11 @@ void MockBridge::set_method_delay(const std::string& method, std::chrono::millis
 void MockBridge::set_disks(json disks) {
     std::lock_guard<std::mutex> lock(impl_->mu);
     impl_->disks = std::move(disks);
+}
+
+void MockBridge::set_remoteplay(json remoteplay) {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    impl_->remoteplay = std::move(remoteplay);
 }
 
 void MockBridge::set_provider(const ProviderInfo& provider) {

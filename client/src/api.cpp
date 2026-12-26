@@ -139,6 +139,26 @@ DiskSpace parse_disk_space(const json& j) {
     return d;
 }
 
+RemotePlayUser parse_remoteplay_user(const json& j) {
+    RemotePlayUser u;
+    u.user_id = j.at("user_id").get<std::int32_t>();
+    u.name = opt_str(j, "name");
+    u.foreground = j.at("foreground").get<bool>();
+    if (auto it = j.find("account_id"); it != j.end()) {
+        u.no_account = it->is_null();
+        if (!u.no_account) u.account_id = str(j, "account_id");
+        if (u.account_id && !protocol::is_valid_account_id(*u.account_id)) throw std::runtime_error("malformed account id");
+    }
+    return u;
+}
+
+RemotePlayPin parse_remoteplay_pin(const json& j) {
+    RemotePlayPin p{str(j, "pin"), j.at("expires_in_s").get<std::uint32_t>()};
+    if (!protocol::is_valid_remoteplay_pin(p.pin) || p.expires_in_s < 1 || p.expires_in_s > protocol::kMaxRegisterSeconds)
+        throw std::runtime_error("malformed registration PIN");
+    return p;
+}
+
 Profile parse_profile(const json& j) {
     return Profile{str(j, "id"), opt_str(j, "name"), opt_str(j, "description"), opt_bool(j, "active")};
 }
@@ -261,6 +281,22 @@ Future<DiskSpace> StorageApi::get_space(const std::string& disk) {
         auto d = parse_disk_space(j);
         if (d.disk != disk) throw std::runtime_error("answer for another disk");
         return d;
+    });
+}
+
+Future<std::vector<RemotePlayUser>> RemotePlayApi::users() {
+    return typed<std::vector<RemotePlayUser>>(
+        c_, "remoteplay.users", {}, {},
+        [](const json& j) { return parse_list<RemotePlayUser>(j, "users", parse_remoteplay_user); });
+}
+Future<RemotePlayPin> RemotePlayApi::register_begin() {
+    return typed<RemotePlayPin>(c_, "remoteplay.register.begin", {}, {}, parse_remoteplay_pin);
+}
+Future<std::optional<bool>> RemotePlayApi::register_end() {
+    return typed<std::optional<bool>>(c_, "remoteplay.register.end", {}, {}, [](const json& j) -> std::optional<bool> {
+        const json& r = j.at("registered");
+        if (r.is_null()) return std::nullopt;
+        return r.get<bool>();
     });
 }
 

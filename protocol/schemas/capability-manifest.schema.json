@@ -30,7 +30,8 @@
         "READ_FILES",
         "READ_KERNEL_LOG",
         "NOTIFY_CONSOLE",
-        "READ_DISCOVERY"
+        "READ_DISCOVERY",
+        "PAIR_REMOTE_PLAY"
       ]
     },
     "capability": {

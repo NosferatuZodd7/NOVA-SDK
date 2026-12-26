@@ -132,6 +132,21 @@ struct DiskSpace {
     std::optional<std::uint64_t> free_bytes, total_bytes;
 };
 
+// Draft 1.2 (PROTOCOL.md §10.8). A user signed in on the console now. The account id is private: do not log it.
+struct RemotePlayUser {
+    std::int32_t user_id = 0;
+    std::string name;  // may be empty
+    std::optional<std::string> account_id;  // base64 of 8 little-endian bytes, as a Remote Play client sends it
+    bool no_account = false;  // the console says there is none; false without account_id: it did not say
+    bool foreground = false;
+};
+
+// The PIN of a Remote Play registration (draft 1.2, PROTOCOL.md §10.8): a secret while it lives.
+struct RemotePlayPin {
+    std::string pin;  // 8 digits
+    std::uint32_t expires_in_s = 0;
+};
+
 struct Profile {
     std::string id, name, description;
     bool active = false;

@@ -921,6 +921,156 @@ TEST_CASE(storage_space_from_other_bridges) {
     }
 }
 
+// Draft 1.2 (PROTOCOL.md 10.8).
+TEST_CASE(remote_play_registration) {
+    std::mutex mu;
+    std::vector<std::string> screen, logs;
+    auto cfg = Env::config();
+    cfg.on_notice = [&](const std::string& shown) {
+        std::lock_guard<std::mutex> lock(mu);
+        screen.push_back(shown);
+    };
+    cfg.log = [&](const std::string& line) {
+        std::lock_guard<std::mutex> lock(mu);
+        logs.push_back(line);
+    };
+    Env env(std::move(cfg));
+    const ScopeSet scopes{Scope::ReadSystem, Scope::PairRemotePlay};
+    const auto a = env.bridge.add_device("Desk", ClientKind::Desktop, scopes), b = env.bridge.add_device("Other", ClientKind::Desktop, scopes);
+    Recorder rec;  // outlives the clients
+    Client c, other, plain;
+    REQUIRE(c.connect(env.options(a)));
+    REQUIRE(other.connect(env.options(b)));
+    REQUIRE(plain.connect(env.options(env.desktop())));
+    for (auto code : {await(plain.remoteplay().users()).code(), await(plain.remoteplay().register_begin()).code(),
+                      await(plain.remoteplay().register_end()).code()})
+        CHECK(code == ErrorCode::PermissionDenied);
+
+    auto users = await(c.remoteplay().users());
+    REQUIRE(users);
+    REQUIRE(users->size() == 2u);
+    CHECK((*users)[0].account_id == "AQIDBAUGBwg=" && !(*users)[0].no_account && (*users)[0].foreground);
+    CHECK(!(*users)[1].account_id && (*users)[1].no_account && !(*users)[1].foreground);
+
+    CHECK(await(c.remoteplay().register_end()).code() == ErrorCode::NotFound);  // nothing begun
+    REQUIRE(await(other.subscribe({"*"}, rec.handler())));
+    auto pin = await(c.remoteplay().register_begin());
+    REQUIRE(pin);
+    CHECK(proto::is_valid_remoteplay_pin(pin->pin) && pin->expires_in_s == 120u);
+    // One PIN on the console: another device waits, and cannot end what is not its own.
+    auto busy = await(other.remoteplay().register_begin());
+    CHECK(busy.code() == ErrorCode::Conflict);
+    const auto wait = busy.error().details.value("retry_after_ms", 0);
+    CHECK(wait > 100'000 && wait <= 120'000);
+    CHECK(await(other.remoteplay().register_end()).code() == ErrorCode::NotFound);
+    auto second = await(c.remoteplay().register_begin());  // the same device replaces its own
+    REQUIRE(second);
+    CHECK(await(c.remoteplay().register_end()).value() == std::optional<bool>(false));
+    CHECK(await(c.remoteplay().register_end()).code() == ErrorCode::NotFound);
+
+    // The console's other answers, and a refusal with its code.
+    env.bridge.set_remoteplay({{"users", json::array()}, {"registered", true}});
+    CHECK(await(c.remoteplay().users())->empty());
+    REQUIRE(await(c.remoteplay().register_begin()));
+    CHECK(await(c.remoteplay().register_end()).value() == std::optional<bool>(true));
+    auto over = await(c.remoteplay().register_begin());
+    CHECK(over.code() == ErrorCode::RateLimited && over.error().details.value("retry_after_ms", 0) > 50'000);
+    env.bridge.set_remoteplay({{"users", json::array()}, {"registered", nullptr}});
+    REQUIRE(await(other.remoteplay().register_begin()));
+    CHECK(!await(other.remoteplay().register_end()).value().has_value());
+    env.bridge.set_remoteplay({{"users", json::array()}, {"refuses", "0x80FC0000"}});
+    auto refused = await(other.remoteplay().register_begin());
+    CHECK(refused.code() == ErrorCode::BackendError && refused.error().details.value("console_code", "") == "0x80FC0000");
+    CHECK(await(other.remoteplay().register_end()).code() == ErrorCode::NotFound);  // no PIN was made
+
+    // The PIN goes to its caller only.
+    std::lock_guard<std::mutex> lock(mu);
+    REQUIRE(screen.size() == 5u);
+    CHECK_EQ(screen[0], "NOVA (Desk): Remote Play registration started");
+    std::string seen;
+    for (const auto& s : screen) seen += s + "\n";
+    for (const auto& s : logs) seen += s + "\n";
+    for (const auto& e : rec.snapshot()) seen += e.name + e.payload.dump() + "\n";
+    for (const auto& secret : {pin->pin, second->pin, std::string("AQIDBAUGBwg=")}) CHECK(seen.find(secret) == std::string::npos);
+}
+
+TEST_CASE(remote_play_pin_ends_with_its_session_and_time) {
+    auto cfg = Env::config();
+    cfg.rate_limits = false;
+    Env env(cfg);
+    const ScopeSet scopes{Scope::ReadSystem, Scope::PairRemotePlay};
+    const auto a = env.bridge.add_device("a", ClientKind::Desktop, scopes), b = env.bridge.add_device("b", ClientKind::Desktop, scopes);
+    Client other;
+    REQUIRE(other.connect(env.options(b)));
+    auto free_again = [&] { return wait_until([&] { return await(other.remoteplay().register_begin()).ok(); }) && await(other.remoteplay().register_end()).ok(); };
+    {
+        Client c;
+        REQUIRE(c.connect(env.options(a)));
+        REQUIRE(await(c.remoteplay().register_begin()));
+        CHECK(await(other.remoteplay().register_begin()).code() == ErrorCode::Conflict);
+    }  // the session that began it closes
+    CHECK(free_again());
+    Client c;
+    REQUIRE(c.connect(env.options(a)));
+    REQUIRE(await(c.remoteplay().register_begin()));
+    REQUIRE(await(c.devices().revoke(a.device_id)));
+    CHECK(free_again());
+
+    cfg.register_ttl = 50ms;
+    Env brief(cfg);
+    const auto d = brief.bridge.add_device("d", ClientKind::Desktop, scopes);
+    Client e;
+    REQUIRE(e.connect(brief.options(d)));
+    REQUIRE(await(e.remoteplay().register_begin()));
+    std::this_thread::sleep_for(80ms);
+    CHECK(await(e.remoteplay().register_end()).code() == ErrorCode::NotFound);
+
+    // Turned off on the console, as every console is until its config says otherwise; then a console without the function.
+    for (bool supported : {false, true}) {
+        Capability cap = *e.capability("remoteplay.register");
+        cap.supported = supported;
+        cap.available = false;
+        brief.bridge.set_capability(cap);
+        Client f;
+        REQUIRE(f.connect(brief.options(d)));
+        CHECK(await(f.remoteplay().register_begin()).code() == (supported ? ErrorCode::CapabilityUnavailable : ErrorCode::CapabilityUnsupported));
+        CHECK(await(f.remoteplay().users()));
+    }
+}
+
+// What a Bridge must not send is PROTOCOL_ERROR, and the error does not repeat it.
+TEST_CASE(remote_play_from_other_bridges) {
+    ScriptedBridge b;
+    Client c;
+    REQUIRE(c.connect(b.options()));
+    auto success = [&](const char* method, json result) {
+        std::lock_guard<std::mutex> lock(b.mu);
+        b.answers[method] = {{"status", "success"}, {"result", std::move(result)}};
+    };
+    const json user = {{"user_id", 1}, {"name", "x"}, {"foreground", true}};
+    success("remoteplay.users", {{"users", {user}}});  // the console did not say
+    auto r = await(c.remoteplay().users());
+    REQUIRE(r);
+    CHECK(!(*r)[0].account_id && !(*r)[0].no_account);
+    for (const json& id : {json("AAAAAAAAAAA="), json("secret-id"), json(7)}) {
+        json bad = user;
+        bad["account_id"] = id;
+        success("remoteplay.users", {{"users", {bad}}});
+        auto e = await(c.remoteplay().users());
+        CHECK(e.code() == ErrorCode::ProtocolError && e.error().message.find("secret-id") == std::string::npos);
+    }
+    for (const json& bad : {json{{"pin", "1234567"}, {"expires_in_s", 60}}, json{{"pin", 12345678}, {"expires_in_s", 60}},
+                            json{{"pin", "12345678"}}, json{{"pin", "12345678"}, {"expires_in_s", 0}}, json{{"pin", "12345678"}, {"expires_in_s", 301}}}) {
+        success("remoteplay.register.begin", bad);
+        auto e = await(c.remoteplay().register_begin());
+        CHECK(e.code() == ErrorCode::ProtocolError && e.error().message.find("12345") == std::string::npos);
+    }
+    for (const json& bad : {json::object(), json{{"registered", "yes"}}}) {
+        success("remoteplay.register.end", bad);
+        CHECK(await(c.remoteplay().register_end()).code() == ErrorCode::ProtocolError);
+    }
+}
+
 TEST_CASE(typed_domain_apis) {
     Env env;
     Client c;

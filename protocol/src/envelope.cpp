@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "nova/protocol/crypto.hpp"
 #include "nova/protocol/websocket.hpp"
 
 namespace nova::protocol {
@@ -273,6 +274,24 @@ std::string redact_log_line(std::string_view raw) { return redact_evidence(raw).
 
 bool is_valid_disk_name(std::string_view name) {
     return std::find(std::begin(kDiskNames), std::end(kDiskNames), name) != std::end(kDiskNames);
+}
+
+std::optional<std::string> encode_account_id(std::uint64_t id) {
+    if (id == 0) return std::nullopt;
+    unsigned char le[8];
+    for (int i = 0; i < 8; ++i) le[i] = static_cast<unsigned char>(id >> (8 * i));
+    return base64_encode(le, sizeof le);
+}
+
+bool is_valid_account_id(std::string_view base64) {
+    auto bytes = base64_decode(base64);
+    // Encoded again it must be the same text: one form per id.
+    return bytes && bytes->size() == 8 && base64_encode(bytes->data(), 8) == base64 &&
+           std::any_of(bytes->begin(), bytes->end(), [](unsigned char b) { return b != 0; });
+}
+
+bool is_valid_remoteplay_pin(std::string_view pin) {
+    return pin.size() == 8 && std::all_of(pin.begin(), pin.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
 
 bool is_valid_title_id(std::string_view id) {

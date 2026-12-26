@@ -113,7 +113,7 @@ if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_F
                        PASS_REGULAR_EXPRESSION "FAIL jobs\\.cancel: ")
   # With these mock flags the capability-rejection, provider, revoke and draft 1.2 files/klog checks must run, not skip.
   set_tests_properties(conformance.mock PROPERTIES TIMEOUT 180
-                       FAIL_REGULAR_EXPRESSION "SKIP (capabilities\\.|provider\\.|auth\\.revoke_self|files\\.|klog\\.|notify\\.|discovery\\.|space\\.)")
+                       FAIL_REGULAR_EXPRESSION "SKIP (capabilities\\.|provider\\.|auth\\.revoke_self|files\\.|klog\\.|notify\\.|discovery\\.|space\\.|remoteplay\\.)")
   # The optional bridge_release (PROTOCOL.md 4.3): absent above, accepted in each right form, refused in another.
   foreach(_release 0.1.0-dev.12 0.1.0-local v0.1.0-dev.12)
     add_test(NAME conformance.mock_release_${_release}
@@ -124,12 +124,12 @@ if(TARGET nova-conformance AND TARGET nova-mock-bridge AND Python3_Interpreter_F
   endforeach()
   set_tests_properties(conformance.mock_release_v0.1.0-dev.12 PROPERTIES PASS_REGULAR_EXPRESSION
     "FAIL hello.payload.*bridge_release.*FAIL system.info_prelogin_reduced.*bridge_release.*FAIL system.info_full.*bridge_release")
-  # Draft 1.2 approval by on-screen code (PROTOCOL.md 10.4): READ_KERNEL_LOG comes only from the screen code.
+  # Draft 1.2 approval by on-screen code (PROTOCOL.md 10.4): READ_KERNEL_LOG and PAIR_REMOTE_PLAY come only from it.
   add_test(NAME conformance.mock_screen_approval
            COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --revoke-self
                    -- $<TARGET_FILE:nova-mock-bridge> --port 0 --quiet --job-step-ms 100 --screen-approval)
   set_tests_properties(conformance.mock_screen_approval PROPERTIES TIMEOUT 120
-                       FAIL_REGULAR_EXPRESSION "SKIP (approval\\.|klog\\.|notify\\.|discovery\\.)")
+                       FAIL_REGULAR_EXPRESSION "SKIP (approval\\.|klog\\.|notify\\.|discovery\\.|remoteplay\\.)")
   # Draft 1.2, every code on the screen (PROTOCOL.md 10.7): the tool waits out the limit on them, hence the time.
   add_test(NAME conformance.mock_output_closed
            COMMAND ${Python3_EXECUTABLE} ${_runner} --conformance $<TARGET_FILE:nova-conformance> -- --limits --revoke-self

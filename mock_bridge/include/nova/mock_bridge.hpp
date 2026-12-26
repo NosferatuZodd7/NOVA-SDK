@@ -25,11 +25,11 @@ using namespace std::chrono_literals;
 
 struct MockBridgeConfig {
     // Directory with system.json, capabilities.json and optional library.json,
-    // plugins.json, profiles.json, telemetry.json, diagnostics.json, notifications.json.
+    // plugins.json, profiles.json, telemetry.json, diagnostics.json, notifications.json, remoteplay.json.
     std::string fixtures_dir;
     // Fixed 6-digit pairing code (handy for tests); random per pairing when empty.
     std::optional<std::string> pairing_code;
-    // Simulates the console user approving MANAGE_PLUGINS / ADMIN_OPERATIONS / READ_KERNEL_LOG (draft 1.2).
+    // Simulates the console user approving MANAGE_PLUGINS / ADMIN_OPERATIONS and, draft 1.2, READ_KERNEL_LOG / PAIR_REMOTE_PLAY.
     bool approve_privileged_scopes = false;
     // Draft 1.2 (PROTOCOL.md 10.4): approval by on-screen code. A pairing that requests a privileged scope gets
     // its code through on_screen_code (the simulated console screen) instead of on_pairing_code, and the code
@@ -46,7 +46,8 @@ struct MockBridgeConfig {
     int job_steps = 4;  // progress events per job
     std::chrono::milliseconds session_ttl = 1h;
     std::chrono::milliseconds pairing_ttl = 120s;
-    bool rate_limits = true;  // 20 req/s (burst 40) per connection, 5 failed auth attempts/min per address, codes on the screen
+    std::chrono::milliseconds register_ttl = 120s;  // draft 1.2: the PIN of remoteplay.register.begin (PROTOCOL.md 10.8)
+    bool rate_limits = true;  // 20 req/s (burst 40) per connection, 5 failed auth attempts/min per address, and the draft 1.2 limits
     std::size_t max_connections = 32;  // PROTOCOL.md 1: 8..64; beyond it HTTP 503 + Retry-After
     std::chrono::milliseconds prelogin_timeout = 30s;  // PROTOCOL.md 1: close if not logged in by then
     // Diagnostic log lines (never contain secrets, proofs or macs).
@@ -56,7 +57,8 @@ struct MockBridgeConfig {
     // Draft 1.2: the simulated console screen for screen_approval and output_closed: code, client name, and the
     // privileged scopes that entering the code approves (often none).
     std::function<void(const std::string& code, const std::string& client_name, const std::vector<std::string>& scopes)> on_screen_code;
-    // Draft 1.2 (PROTOCOL.md 10.3): the simulated console screen for console.notify (the text as shown).
+    // Draft 1.2 (PROTOCOL.md 10.3, 10.8): the simulated console screen for console.notify and for the notice of
+    // remoteplay.register.begin (the text as shown).
     std::function<void(const std::string& shown)> on_notice;
 };
 
@@ -88,6 +90,9 @@ public:
     // {NAME: {"free_bytes": N, "total_bytes": N}}, or {NAME: {"fails": true}} for a read that fails. A disk left
     // out is absent; internal left out fails, because it is never absent.
     void set_disks(nlohmann::json disks);
+    // Draft 1.2 (PROTOCOL.md 10.8): replaces fixtures/remoteplay.json, same shape: {"users": [...], "registered":
+    // true|false|null, "refuses": "0x..."}; with "refuses" the console gives no PIN and says why with that code.
+    void set_remoteplay(nlohmann::json remoteplay);
     // Simulates the console's homebrew provider being replaced: hello `provider` and system.getInfo `provider`.
     void set_provider(const ProviderInfo& provider);
     std::optional<std::string> pending_pairing_code() const;

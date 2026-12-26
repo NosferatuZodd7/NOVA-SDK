@@ -65,6 +65,19 @@ The contract text changed (PROTOCOL.md), hence the version bump.
   `cryptography` package when it is installed.
 
 ### Added (draft 1.2, not released, needs hardware test)
+- Remote Play registration without typing (PROTOCOL.md §10.8): `remoteplay.users` (the users signed in now, each with
+  its account id as a Remote Play client sends it, or `null` when the user has no account),
+  `remoteplay.register.begin` (the console's 8-digit registration PIN) and `remoteplay.register.end` (whether a
+  device was registered). New **privileged** scope `PAIR_REMOTE_PLAY` (bit 14), in no default, and capabilities
+  `remoteplay.users` and `remoteplay.register`. One PIN at a time, of one device and one session (`CONFLICT` for
+  another device), at most 300 s, 3 per device and 6 per console in 60 s, and a notice on the console each time. PIN
+  and account ids go to the caller only. NOVA-SDK: `nova::protocol::encode_account_id`, `is_valid_account_id`,
+  `is_valid_remoteplay_pin`, `kMaxRegisterSeconds`, `kMaxRegistersPerDevice`, `kMaxRegistersPerConsole`,
+  `kRegisterWindowMs`; client `remoteplay()` with `users`, `register_begin` and `register_end`. Mock Bridge:
+  `fixtures/remoteplay.json`, `MockBridge::set_remoteplay`, `MockBridgeConfig::register_ttl`; `--approve-privileged`
+  and `--screen-approval` also grant the scope. nova-conformance: `remoteplay.*`; its draft device also requests the
+  scope, and on a console it makes real PINs (given up at once) and shows their notices. Schemas updated; the C ABI is
+  unchanged.
 - Pairing with a provider whose output nobody reads any more (PROTOCOL.md §10.7): the code is on the console's screen
   only, `code_shown_on: "screen"`, so a second app can pair with a NOVA that is already running. It approves nothing:
   privileged scopes still need §10.4. At most 3 codes on the screen per address and 6 per console in any 60 s

@@ -281,6 +281,29 @@ TEST_CASE(draft_1_2_discovery_probe) {
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
 }
 
+// Draft 1.2 (PROTOCOL.md 10.8): PAIR_REMOTE_PLAY is privileged; the account id as a Remote Play client sends it.
+TEST_CASE(draft_1_2_remote_play) {
+    for (auto kind : {ClientKind::Tv, ClientKind::Desktop}) CHECK(!default_scopes(kind).has(Scope::PairRemotePlay));
+    CHECK(privileged_scopes().has(Scope::PairRemotePlay) && !opt_in_scopes().has(Scope::PairRemotePlay));
+    CHECK(ScopeSet::from_strings({"PAIR_REMOTE_PLAY"})->bits() == (1u << 14));
+    for (const char* m : {"remoteplay.users", "remoteplay.register.begin", "remoteplay.register.end"}) {
+        CHECK(*find_method(m)->scope == Scope::PairRemotePlay);
+        CHECK(!find_method(m)->allowed_before_login);
+    }
+    CHECK_EQ(find_method("remoteplay.users")->capability, "remoteplay.users");
+    CHECK_EQ(find_method("remoteplay.register.begin")->capability, "remoteplay.register");
+    CHECK_EQ(find_method("remoteplay.register.end")->capability, "remoteplay.register");
+    CHECK_EQ(encode_account_id(1).value_or(""), "AQAAAAAAAAA=");  // the lowest byte first
+    CHECK_EQ(encode_account_id(0x0807060504030201u).value_or(""), "AQIDBAUGBwg=");
+    CHECK_EQ(encode_account_id(~std::uint64_t(0)).value_or(""), "//////////8=");
+    CHECK(!encode_account_id(0));
+    for (const char* ok : {"AQAAAAAAAAA=", "AQIDBAUGBwg=", "//////////8="}) CHECK(is_valid_account_id(ok));
+    for (const char* bad : {"", "AAAAAAAAAAA=", "AQIDBAUGBwh=", "AQIDBAUGBwg", "AQIDBAUGBwgJ", "AQIDBAUGBw==", "_/////////8=", "578437695752307201"})
+        CHECK(!is_valid_account_id(bad));
+    CHECK(is_valid_remoteplay_pin("00000000") && is_valid_remoteplay_pin("12345678"));
+    for (const char* bad : {"", "1234567", "123456789", "1234 678", "1234567a"}) CHECK(!is_valid_remoteplay_pin(bad));
+}
+
 // Draft 1.2 (PROTOCOL.md 10.6): a scope every default pairing has; a closed list of names, never a path.
 TEST_CASE(draft_1_2_storage_space) {
     for (auto kind : {ClientKind::Tv, ClientKind::Desktop}) CHECK(default_scopes(kind).has(Scope::ReadTelemetry));

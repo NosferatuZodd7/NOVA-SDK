@@ -134,7 +134,10 @@ int main(int argc, char** argv) {
                             {"klog.read", {{"limit", 2}}},
                             {"console.notify", {{"text", "contract"}}},
                             {"discovery.probe", json::object()},
-                            {"storage.getSpace", {{"disk", "internal"}}}}) {
+                            {"storage.getSpace", {{"disk", "internal"}}},
+                            {"remoteplay.users", json::object()},
+                            {"remoteplay.register.begin", json::object()},
+                            {"remoteplay.register.end", json::object()}}) {
             auto r = c.call(m, p).get();
             if (!r) throw std::runtime_error(std::string(m) + ": " + r.error().message);
         }

@@ -26,8 +26,9 @@ enum class Scope : std::uint8_t {
     ReadKernelLog = 11,  // privileged: needs the user's approval through the provider
     NotifyConsole = 12,  // opt-in, like ReadFiles (§10.3)
     ReadDiscovery = 13,  // opt-in, like ReadFiles (§10.5)
+    PairRemotePlay = 14,  // privileged, like ReadKernelLog (§10.8)
 };
-constexpr int kScopeCount = 14;
+constexpr int kScopeCount = 15;
 
 std::string_view to_string(Scope s);
 std::optional<Scope> scope_from_string(std::string_view s);

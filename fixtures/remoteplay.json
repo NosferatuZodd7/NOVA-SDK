@@ -1,0 +1,8 @@
+{
+  "_comment": "SIMULATED users and registration for the mock (PROTOCOL.md section 10.8, draft 1.2). account_id null is a user with no account. registered is the console's answer at remoteplay.register.end (true, false or null); add \"refuses\": \"0x80FC0000\" for a console that gives no PIN.",
+  "users": [
+    {"user_id": 268435457, "name": "Player One", "account_id": "AQIDBAUGBwg=", "foreground": true},
+    {"user_id": 268435458, "name": "Guest", "account_id": null, "foreground": false}
+  ],
+  "registered": false
+}

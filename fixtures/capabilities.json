@@ -461,6 +461,36 @@
       "version": "1.2"
     },
     {
+      "id": "remoteplay.users",
+      "supported": true,
+      "available": true,
+      "permission_required": "PAIR_REMOTE_PLAY",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "draft 1.2: not released, needs hardware test",
+        "the users signed in now, never the others",
+        "simulated users (fixtures/remoteplay.json)"
+      ],
+      "version": "1.2"
+    },
+    {
+      "id": "remoteplay.register",
+      "supported": true,
+      "available": true,
+      "permission_required": "PAIR_REMOTE_PLAY",
+      "platforms": [
+        "host"
+      ],
+      "limitations": [
+        "draft 1.2: not released, needs hardware test",
+        "one PIN at a time; at most 3 per device and 6 per console in 60 s",
+        "simulated: the PIN registers nothing (fixtures/remoteplay.json)"
+      ],
+      "version": "1.2"
+    },
+    {
       "id": "events.files.roots_changed",
       "supported": true,
       "available": true,

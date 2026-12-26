@@ -325,6 +325,7 @@ public:
                 notify_checks(*s, draft);
                 discovery_checks(*s, draft);
                 space_checks(*s);
+                remoteplay_checks(*s, draft);
             }
             revoke_draft(draft);
         } else {
@@ -1377,6 +1378,7 @@ private:
         requested.add(proto::Scope::ReadKernelLog);
         requested.add(proto::Scope::NotifyConsole);
         requested.add(proto::Scope::ReadDiscovery);
+        requested.add(proto::Scope::PairRemotePlay);
         const std::string cn = proto::generate_nonce();
         auto r = pair_begin(s, {{"client_name", "nova-conformance-draft"}, {"client_kind", "desktop"},
                                 {"requested_scopes", requested.to_strings()}, {"client_nonce", cn}});
@@ -1744,6 +1746,92 @@ private:
         expect("space.disks", wrong.empty(), join(wrong),
                "available: " + (there.empty() ? "none" : join(there)) + "; " + std::to_string(absent) + " absent, " +
                    std::to_string(failed) + " failed to read");
+    }
+
+    // ------------------------------------------------------------ draft 1.2: Remote Play registration (PROTOCOL.md 10.8)
+    // On a console register.begin makes a real PIN and shows a notice; the PIN is given up at once. No PIN, account id
+    // or user name goes into a result line.
+
+    void remoteplay_checks(Session& main, const std::optional<Credentials>& d) {
+        const bool users = check_order(main, "remoteplay.check_order_users", "remoteplay.users", {{"remoteplay.users", json::object()}});
+        const bool reg = check_order(main, "remoteplay.check_order_register", "remoteplay.register",
+                                     {{"remoteplay.register.begin", json::object()}, {"remoteplay.register.end", json::object()}});
+        if (!users) add("remoteplay.users", Status::Skip, "capability remoteplay.users not supported");
+        if (!reg) add("remoteplay.register", Status::Skip, "capability remoteplay.register not supported");
+        if (!users && !reg) return;
+        auto s = draft_session(d, proto::Scope::PairRemotePlay, users ? "remoteplay.users" : "remoteplay.register",
+                               "PAIR_REMOTE_PLAY not granted: it needs the user's approval on the console (PROTOCOL.md 10.4)");
+        if (!s) return;
+        if (users) remoteplay_users_check(*s);
+        if (reg) remoteplay_register_checks(*s);
+    }
+
+    // The console refused, or cannot now: an honest answer, but nothing more to check.
+    static bool console_said_no(const Reply& r) {
+        return r.is_error(proto::ErrorCode::CapabilityUnavailable) || r.is_error(proto::ErrorCode::BackendError);
+    }
+
+    void remoteplay_users_check(Session& s) {
+        auto r = call(s, "remoteplay.users");
+        if (console_said_no(r)) return add("remoteplay.users", Status::Skip, "the console did not give its users: " + r.describe());
+        if (!r.ok() || !r.resp.result.is_object() || !r.resp.result.contains("users") || !r.resp.result["users"].is_array())
+            return add("remoteplay.users", Status::Fail, r.ok() ? "expected {users: [...]}" : r.describe());
+        std::vector<std::string> wrong;
+        int with_account = 0, foreground = 0, i = 0;
+        for (const auto& u : r.resp.result["users"]) {
+            const std::string who = "user " + std::to_string(i++);
+            if (!u.is_object() || !u.value("user_id", json()).is_number_integer() || !u.value("name", json()).is_string() ||
+                !u.value("foreground", json()).is_boolean()) {
+                wrong.push_back(who + ": needs user_id (integer), name (string), foreground (boolean)");
+                continue;
+            }
+            foreground += u["foreground"].get<bool>();
+            const std::string name = u["name"].get<std::string>();
+            if (proto::display_safe(name) != name) wrong.push_back(who + ": the name is not display-safe");
+            if (!u.contains("account_id") || u["account_id"].is_null()) continue;
+            ++with_account;
+            if (!u["account_id"].is_string() || !proto::is_valid_account_id(u["account_id"].get<std::string>()))
+                wrong.push_back(who + ": account_id is not the base64 of 8 bytes, or is all zero (that is null)");
+        }
+        if (foreground > 1) wrong.push_back("more than one user in the foreground");
+        expect("remoteplay.users", wrong.empty(), join(wrong),
+               std::to_string(i) + " signed in, " + std::to_string(with_account) + " with an account");
+    }
+
+    void remoteplay_register_checks(Session& s) {
+        const char *const kBegin = "remoteplay.register.begin", *const kEnd = "remoteplay.register.end";
+        auto none = call(s, kEnd);
+        if (none.is_error(proto::ErrorCode::CapabilityUnavailable))
+            return add("remoteplay.register", Status::Skip, "not available now: " + none.describe());
+        expect_error("remoteplay.end_without_pin", none, proto::ErrorCode::NotFound);
+        auto r = call(s, kBegin);
+        // Another device, or an earlier run, may hold the console's one PIN or have used up its minute.
+        if (console_said_no(r) || r.is_error(proto::ErrorCode::Conflict) || r.rate_limited_with_retry_after())
+            return add("remoteplay.register", Status::Skip, "no PIN from the console now: " + r.describe());
+        auto valid = [](const Reply& b) {
+            if (!b.ok() || !b.resp.result.is_object()) return false;
+            const json pin = b.resp.result.value("pin", json()), left = b.resp.result.value("expires_in_s", json());
+            return pin.is_string() && proto::is_valid_remoteplay_pin(pin.get<std::string>()) && left.is_number_integer() &&
+                   left.get<std::int64_t>() >= 1 && left.get<std::int64_t>() <= proto::kMaxRegisterSeconds;
+        };
+        expect("remoteplay.register", valid(r), r.ok() ? "expected {pin: 8 digits, expires_in_s: 1..300}" : r.describe(),
+               "a PIN, one notice shown on the console");
+        auto again = call(s, kBegin);  // the same device replaces its own PIN
+        if (again.ok()) expect("remoteplay.replace", valid(again), "expected {pin: 8 digits, expires_in_s: 1..300}");
+        else add("remoteplay.replace", console_said_no(again) ? Status::Skip : Status::Fail, again.describe());
+        auto end = call(s, kEnd);
+        const json done = end.ok() && end.resp.result.is_object() ? end.resp.result.value("registered", json("absent")) : json("absent");
+        if (again.ok() || !end.is_error(proto::ErrorCode::NotFound))
+            expect("remoteplay.end", done.is_null() || done == false,
+                   "expected {registered: false or null} (nothing was registered), got " + end.describe());
+        expect_error("remoteplay.end_twice", call(s, kEnd), proto::ErrorCode::NotFound);
+        if (!o_.limits) return;
+        // At most 3 per device in 60 s: two were made, so the 4th is refused; the console's own limit may come sooner.
+        Reply last;
+        for (int i = 2; i <= static_cast<int>(proto::kMaxRegistersPerDevice) && !last.is_error(proto::ErrorCode::RateLimited); ++i)
+            last = call(s, kBegin);
+        expect("remoteplay.rate_limit", last.rate_limited_with_retry_after(), "expected RATE_LIMITED with retry_after_ms, got " + last.describe());
+        call(s, kEnd);
     }
 
     // PROTOCOL.md 10.4: auth.pair.begin may say where the code is. With approval by code, entering one from the

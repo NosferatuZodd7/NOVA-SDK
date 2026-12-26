@@ -96,7 +96,7 @@ namespace {
 constexpr std::array<std::string_view, kScopeCount> kScopeNames = {
     "READ_SYSTEM", "READ_LIBRARY", "READ_TELEMETRY", "READ_DIAGNOSTICS", "MEDIA_STREAM",
     "MEDIA_EXPORT", "MANAGE_PLUGINS", "MANAGE_PROFILES", "MANAGE_JOBS", "ADMIN_OPERATIONS",
-    "READ_FILES", "READ_KERNEL_LOG", "NOTIFY_CONSOLE", "READ_DISCOVERY"};
+    "READ_FILES", "READ_KERNEL_LOG", "NOTIFY_CONSOLE", "READ_DISCOVERY", "PAIR_REMOTE_PLAY"};
 }
 
 std::string_view to_string(Scope s) { return kScopeNames[std::size_t(s)]; }
@@ -139,7 +139,9 @@ ScopeSet default_scopes(ClientKind kind) {
     return tv.unite(ScopeSet{Scope::MediaExport, Scope::ManageProfiles, Scope::ManageJobs});
 }
 
-ScopeSet privileged_scopes() { return ScopeSet{Scope::ManagePlugins, Scope::AdminOperations, Scope::ReadKernelLog}; }
+ScopeSet privileged_scopes() {
+    return ScopeSet{Scope::ManagePlugins, Scope::AdminOperations, Scope::ReadKernelLog, Scope::PairRemotePlay};
+}
 
 ScopeSet opt_in_scopes() { return ScopeSet{Scope::ReadFiles, Scope::NotifyConsole, Scope::ReadDiscovery}; }
 
@@ -353,6 +355,9 @@ const std::vector<MethodInfo>& all_methods() {
         {"console.notify", S::NotifyConsole, "console.notify", false, false},
         {"discovery.probe", S::ReadDiscovery, "discovery.probe", false, false},
         {"storage.getSpace", S::ReadTelemetry, "storage.space", false, false},
+        {"remoteplay.users", S::PairRemotePlay, "remoteplay.users", false, false},
+        {"remoteplay.register.begin", S::PairRemotePlay, "remoteplay.register", false, false},
+        {"remoteplay.register.end", S::PairRemotePlay, "remoteplay.register", false, false},
     };
     return methods;
 }

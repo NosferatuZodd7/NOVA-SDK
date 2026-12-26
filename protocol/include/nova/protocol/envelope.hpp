@@ -145,5 +145,15 @@ bool is_valid_title_id(std::string_view id);  // ^[A-Z]{4}[0-9]{5}$
 constexpr std::string_view kDiskNames[] = {"internal", "external", "usb0", "usb1", "usb2",
                                            "usb3",     "usb4",     "usb5", "usb6", "usb7"};
 bool is_valid_disk_name(std::string_view name);
+// Draft 1.2 (PROTOCOL.md §10.8). An account id as a Remote Play client sends it: base64 of its 8 little-endian bytes.
+// 0 is "no account" and has no such form: nullopt, and is_valid_account_id() refuses it.
+std::optional<std::string> encode_account_id(std::uint64_t id);
+bool is_valid_account_id(std::string_view base64);
+bool is_valid_remoteplay_pin(std::string_view pin);  // ^[0-9]{8}$
+// The longest a PIN lives, and the provider's limits on remoteplay.register.begin, over any kRegisterWindowMs.
+constexpr std::int64_t kMaxRegisterSeconds = 300;
+constexpr std::size_t kMaxRegistersPerDevice = 3;
+constexpr std::size_t kMaxRegistersPerConsole = 6;
+constexpr std::int64_t kRegisterWindowMs = 60'000;
 
 }  // namespace nova::protocol

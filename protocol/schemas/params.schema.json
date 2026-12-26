@@ -745,6 +745,63 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "remoteplay.users"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/remoteplay.users"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "remoteplay.register.begin"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/remoteplay.register.begin"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {
+            "const": "remoteplay.register.end"
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "then": {
+        "properties": {
+          "params": {
+            "$ref": "#/$defs/remoteplay.register.end"
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -778,7 +835,7 @@
         },
         "requested_scopes": {
           "type": "array",
-          "maxItems": 14,
+          "maxItems": 15,
           "items": {
             "enum": [
               "READ_SYSTEM",
@@ -794,7 +851,8 @@
               "READ_FILES",
               "READ_KERNEL_LOG",
               "NOTIFY_CONSOLE",
-              "READ_DISCOVERY"
+              "READ_DISCOVERY",
+              "PAIR_REMOTE_PLAY"
             ]
           }
         },
@@ -1207,6 +1265,18 @@
       "required": [
         "disk"
       ]
+    },
+    "remoteplay.users": {
+      "type": "object",
+      "properties": {}
+    },
+    "remoteplay.register.begin": {
+      "type": "object",
+      "properties": {}
+    },
+    "remoteplay.register.end": {
+      "type": "object",
+      "properties": {}
     }
   }
 }

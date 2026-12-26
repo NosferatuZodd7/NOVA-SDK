@@ -2,7 +2,8 @@
 
 Status: **draft contract, v1.0** (not frozen). Section 10 adds **draft 1.2**
 items (read-only files metadata, a kernel-log relay, console notices, approval
-by an on-screen code, a discovery probe and free disk space): an additive minor that
+by an on-screen code, a discovery probe, free disk space and Remote Play
+registration): an additive minor that
 is **not released and needs a hardware test**; nothing in it is frozen either.
 This file is the single source of truth for the
 wire format shared by NOVA-SDK (clients) and the NOVA Runtime (repository
@@ -216,7 +217,7 @@ more scopes for something the provider does not implement.
 `READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`,
 `MEDIA_STREAM`, `MEDIA_EXPORT`, `MANAGE_PLUGINS`, `MANAGE_PROFILES`,
 `MANAGE_JOBS`, `ADMIN_OPERATIONS`. Draft 1.2 (§10): `READ_FILES`,
-`READ_KERNEL_LOG`, `NOTIFY_CONSOLE`, `READ_DISCOVERY`.
+`READ_KERNEL_LOG`, `NOTIFY_CONSOLE`, `READ_DISCOVERY`, `PAIR_REMOTE_PLAY`.
 
 Default grant by `client_kind`:
 - `tv`: `READ_SYSTEM`, `READ_LIBRARY`, `READ_TELEMETRY`, `READ_DIAGNOSTICS`, `MEDIA_STREAM`.
@@ -224,7 +225,8 @@ Default grant by `client_kind`:
 - `MANAGE_PLUGINS` and `ADMIN_OPERATIONS` are never granted by default; the user
   must approve them during pairing through the provider. A provider that has
   no way to ask never grants them. Draft 1.2: `READ_KERNEL_LOG` is privileged
-  in the same way (the kernel log is system-wide; redaction v1 is only a floor).
+  in the same way (the kernel log is system-wide; redaction v1 is only a floor),
+  and so is `PAIR_REMOTE_PLAY` (it lets a device register for Remote Play, §10.8).
 - Draft 1.2: `READ_FILES`, `NOTIFY_CONSOLE` and `READ_DISCOVERY` are **opt-in**: in no
   default, granted to either kind only when `requested_scopes` names them,
   and need no approval.
@@ -501,6 +503,8 @@ supported returns `CAPABILITY_UNSUPPORTED`; never a fake success.
 | `console.notify {text}` | `NOTIFY_CONSOLE` | `console.notify` | **draft 1.2** (§10.3); a plain on-screen notice |
 | `discovery.probe` | `READ_DISCOVERY` | `discovery.probe` | **draft 1.2** (§10.5); a fixed list, redacted on the console |
 | `storage.getSpace {disk}` | `READ_TELEMETRY` | `storage.space` | **draft 1.2** (§10.6); `disk` is a name from a fixed list, never a path |
+| `remoteplay.users` | `PAIR_REMOTE_PLAY` | `remoteplay.users` | **draft 1.2** (§10.8); the users signed in now and their account ids |
+| `remoteplay.register.begin` / `remoteplay.register.end` | `PAIR_REMOTE_PLAY` | `remoteplay.register` | **draft 1.2** (§10.8); a Remote Play registration PIN |
 
 There is no shell, memory, process-control or arbitrary-path method, and there
 will not be one in the public API.
@@ -617,20 +621,21 @@ A next major version is drafted, for independent review only and with no
 runtime, in [PROTOCOL_V2_DRAFT.md](PROTOCOL_V2_DRAFT.md); a 1.x receiver never
 sees it unless it asks for it (`protocol_versions`).
 
-## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval, discovery probe, free disk space, pairing on the screen
+## 10. Draft 1.2: read-only files, kernel-log relay, console notices, on-screen approval, discovery probe, free disk space, pairing on the screen, Remote Play registration
 
 **Draft, not released, needs a hardware test.** Additive to 1.0 (§9): a 1.0
 client never sees these names unless it asks for them, and a server without
 them answers `METHOD_NOT_FOUND`. The wire `version` stays `"1.0"` until 1.2 is
 released. Nothing here is frozen. §4.2 is unchanged except for one optional result
-member (§10.4) and for where the code may be shown (§10.7), and the only new privileged scope (`READ_KERNEL_LOG`) follows
+member (§10.4) and for where the code may be shown (§10.7), and the only new privileged scopes (`READ_KERNEL_LOG`, `PAIR_REMOTE_PLAY`) follow
 the existing rule that a provider with no way to ask never grants it.
 
 Capabilities (§5): `files.read` (`READ_FILES`) and `klog.read`
 (`READ_KERNEL_LOG`), each with `limitations` strings that say what the
 provider can and cannot do; `events.files.roots_changed` (`READ_SYSTEM`);
 `console.notify` (`NOTIFY_CONSOLE`); `discovery.probe` (`READ_DISCOVERY`);
-`storage.space` (`READ_TELEMETRY`).
+`storage.space` (`READ_TELEMETRY`); `remoteplay.users` and
+`remoteplay.register` (`PAIR_REMOTE_PLAY`).
 Their `version` is `"1.2"`. Check order is §3.1 as for every method:
 `CAPABILITY_UNSUPPORTED` before `PERMISSION_DENIED`, which comes before any
 params check.
@@ -980,6 +985,116 @@ once the payload loader's connection is closed. **Not tried on a console yet.**
   broadcast can read the code while it is pending; using it needs the
   connection that began the pairing.
 
+### 10.8 Remote Play registration
+
+A Remote Play client registers on a console once, with two things that its user
+otherwise finds and types by hand: a PIN of 8 digits from the console's settings,
+and the 64-bit id of the user's account. With these methods the provider gives
+both to a paired app. The registration itself is the console's own and stays
+between the client and the console; the Bridge has no part in it. **Off by
+default** on a console: a provider offers it only after its user turns it on
+(both capabilities are otherwise `supported: false`, with a limitation that says
+how). `PAIR_REMOTE_PLAY` is privileged and in no default: on a provider with a
+screen only §10.4 grants it. **Not tried on a console yet.**
+
+- `remoteplay.users {}` → `{users: [{user_id, name, account_id?, foreground}]}`:
+  the users **signed in now**, at most 16, never the others that the console
+  knows. An empty list is an ordinary answer.
+  - `user_id`: the console's own number for the user, an integer.
+  - `name`: display-safe (§4.2), at most 64 code points; empty when the console
+    does not give it.
+  - `account_id`: base64 with padding of the 8 bytes of the id, lowest byte first,
+    which is what a Remote Play client sends. The id 1 is `AQAAAAAAAAA=`
+    (NOVA-SDK: `nova::protocol::encode_account_id`, `is_valid_account_id`).
+    `null` when the console says that the user has none (all zero): registering
+    for that user would fail, and the app says so. Absent when the console did
+    not say. A provider never sends the zero id, and never makes one up.
+  - `foreground`: true for the user whose turn it is on the screen, at most one.
+    There may be none, on the home screen for example. One source reports that
+    the console registers only this user's account and refuses another one that is
+    signed in (**needs a hardware test**), so a client with more than one user to
+    choose from proposes this one and says so when another is chosen.
+- `remoteplay.register.begin {}` → `{pin, expires_in_s}`. `pin` is a **string** of
+  8 digits, leading zeros kept; `expires_in_s` is an integer in 1..300.
+  - At most **one PIN lives on the console**. It belongs to the device that asked
+    and to the session it asked in. A new `begin` of the same device, from any of
+    its sessions, invalidates the old PIN and gives another. For another device
+    the answer is `CONFLICT` with `details.retry_after_ms`, the rest of the PIN's
+    life at most; the first device may have begun again by then.
+  - At most **3 per device and 6 for the whole console** in any **60 s**, counted by
+    the provider; a new connection resets neither count, and forgetting a device or
+    pairing it again does not reset the console's. The next one →
+    `RATE_LIMITED` with `details.retry_after_ms`, after `CONFLICT`. Every `begin`
+    let through counts, whatever the console answers (NOVA-SDK:
+    `kMaxRegistersPerDevice`, `kMaxRegistersPerConsole`, `kRegisterWindowMs`).
+  - A `begin` refused with `CONFLICT` or `RATE_LIMITED` leaves things as they were.
+    After any other failure a client no longer uses a PIN that it had: a `begin`
+    let through ends it, and counts, whatever comes of it.
+  - The console shows a notice each time, before the PIN is asked for:
+    `NOVA (<client_name>): Remote Play registration started`, with the rule of
+    §10.3 for the name, never the PIN. If the screen refuses the notice, or does
+    not answer in time, no PIN is made and the answer is `CAPABILITY_UNAVAILABLE`.
+    This notice does not count for the limits of `console.notify`.
+  - It does not check the accounts: a client calls `remoteplay.users` first.
+- `remoteplay.register.end {}` → `{registered: true|false|null}`, from any session of
+  the PIN's device. The provider asks the console once whether a device was
+  registered (`null`: the console did not say) and invalidates the PIN unless the
+  answer is `true`. No PIN of this device lives (never begun, already ended,
+  expired) → `NOT_FOUND`.
+  - **A client calls it only after its registration handshake has ended**, well or
+    badly, or to give up. Asking the console earlier finalises the pending
+    registration, and the console then refuses the handshake. For the same
+    reason a provider never asks by itself, not even to see whether it is done.
+  - A client that has its credentials from the handshake keeps them whatever this
+    method answers: `false`, `null` and `NOT_FOUND` do not undo a registration.
+  - A client whose `begin` got no answer (`DEADLINE_EXCEEDED`, a timeout) calls it
+    too: a PIN may live.
+  - `CAPABILITY_UNAVAILABLE` gives the PIN up all the same: the console is told to
+    forget it as soon as it answers again.
+- A PIN is invalidated on `end`, on a new `begin` of its device, when it expires,
+  when the session it was asked for in ends (also by expiry), when its device is
+  revoked and when the provider shuts down. If the console makes one after its
+  request was given up, it is invalidated at once and goes to nobody. So a client
+  keeps the connection open until `end`. Invalidating changes nothing that is
+  already registered. It goes before the other console calls that wait. The
+  console may refuse it: the provider then tells it again before it asks for the
+  next PIN and when it shuts down, and `end` answers as usual.
+- Errors, apart from those above:
+
+  | What happened | Answer |
+  |---|---|
+  | turned off, or this platform has no such function | `CAPABILITY_UNSUPPORTED`; the capability's `limitations` say which (the second, when both are so) |
+  | the function was not found on this firmware | `CAPABILITY_UNAVAILABLE`; the capability is `available: false`, with the reason in `limitations` |
+  | the console's call does not return in a few seconds, or an earlier one has not returned yet | `CAPABILITY_UNAVAILABLE`; until it returns both capabilities are `available: false`, with the reason in `limitations` |
+  | the console's call returned an error | `BACKEND_ERROR` with `details.console_code`, a string `^0x[0-9A-F]{8}$` |
+
+  `remoteplay.users` and `remoteplay.register` are two capabilities because a
+  platform may have only the first: the NOVA Runtime on a PS4.
+- The provider makes one console call at a time for these methods, and goes on
+  serving everything else while it waits.
+- **The PIN and the account ids go to the caller only**: in no log, event, job,
+  diagnostics, error text or notice, of the provider or of the client. Clients
+  also keep user names out of logs, and a client never repeats `begin` on its own:
+  each one puts a notice on someone's TV.
+- It changes no setting of the console. If Remote Play is turned off in the
+  console's settings the registration fails, and the user turns it on there. One
+  source reports that newer firmware also has a permission per user, without which
+  the registration works and every session is refused (**needs a hardware test**). A
+  provider never signs in, activates or changes an account, never disconnects a
+  Remote Play session and removes no registered device.
+- No event.
+- Risks: a device with this scope can register a Remote Play client without
+  anybody at the console confirming it again; that is what the on-screen approval
+  at pairing allows, and the notice shows when it is used. Revoking the device
+  (§4.2) stops new registrations, not the clients already registered: those are
+  removed in the console's own settings. **v1 does not encrypt** (§1): whoever can
+  read the network's traffic reads the account ids and the PIN, and can register a
+  client of their own with them until the PIN is used, ended or expired. So these
+  answers need a trusted network, and a client says so before its first `begin`. A
+  device that begins again and again keeps every other device from registering,
+  with a notice each time; the remedy is to revoke it. A PIN that the user opened
+  in the console's settings at the same time may stop being valid.
+
 ## Appendix A. Test vectors
 
 All values are lowercase hex; strings are UTF-8. This appendix is checked by
@@ -1068,3 +1183,6 @@ notifications (it drops the oldest first).
 | `console.notify` (draft 1.2) | `{}` (§10.3) |
 | `discovery.probe` (draft 1.2) | `{redaction: "v1", items: [{key, status: ok\|missing\|unavailable\|withheld, value?}]}`: every key of §10.5 once, in order |
 | `storage.getSpace` (draft 1.2) | `{disk, available, free_bytes?, total_bytes?}`: both numbers when `available`, neither when not (§10.6) |
+| `remoteplay.users` (draft 1.2) | `{users: [{user_id, name, account_id?: string\|null, foreground}]}`: `account_id` is base64 of 8 bytes, `null` for a user with no account, absent when the console did not say (§10.8) |
+| `remoteplay.register.begin` (draft 1.2) | `{pin, expires_in_s}`: `pin` is a string of 8 digits, `expires_in_s` an integer in 1..300 (§10.8) |
+| `remoteplay.register.end` (draft 1.2) | `{registered: true\|false\|null}` (§10.8) |
